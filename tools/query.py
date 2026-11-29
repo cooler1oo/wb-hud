@@ -312,6 +312,14 @@ def session_tokens(model_map, sid_of, sid, sub_crids=(), agent_ms=None):
                     a["last"] = ts
             agents[name] = a
     tot["sub"] = s
+    # 主代理口径 = 总数 - 子代理。账本要能分别标明"主代理花了多少、子代理花了多少"，
+    # 只给总数和「其中子代理」会让人以为总数就是主代理。
+    m = {k: tot[k] - s[k] for k in ("input", "output", "cacheRead",
+                                    "cacheCreate", "requests", "turns")}
+    m["total"] = m["input"] + m["output"]
+    tot["main"] = m
+    tot["total"] = tot["input"] + tot["output"]
+    s["total"] = s["input"] + s["output"]
     # 时长/文件数取自扫描阶段（各文件自身跨度之和），没有就退回首尾差
     for _n, _a in agents.items():
         _info = (agent_ms or {}).get((sid, _n))
@@ -319,6 +327,7 @@ def session_tokens(model_map, sid_of, sid, sub_crids=(), agent_ms=None):
             _a["files"], _a["ms"] = _info[0], _info[1]
         elif _a["first"] and _a["last"]:
             _a["ms"] = _a["last"] - _a["first"]
+        _a["total"] = _a["input"] + _a["output"]
     tot["subAgents"] = sorted(agents.values(), key=lambda x: -x["input"])
     return tot
 

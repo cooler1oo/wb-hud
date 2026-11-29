@@ -185,7 +185,7 @@
     // 版本号：聚合口径变更就递增，旧缓存自动作废并重扫。
     // v4（2026-11-28）：开始把 <会话ID>/subagents/*.jsonl 计入同一会话，
     // 旧缓存的数字本来就漏了子代理，继续用会"新代码 + 旧错数"。
-    var CACHE_VER = 6;
+    var CACHE_VER = 7;
     (function loadHistCache() {
       try {
         var fs2 = require('node:fs');
@@ -200,7 +200,9 @@
             HIST = {};
             for (var hk in j.hist) {
               var e = j.hist[hk];
-              if (!e.sub) e.sub = { input: 0, output: 0, requests: 0 };
+              if (!e.sub) e.sub = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0, requests: 0 };
+              if (e.sub.cacheRead == null) e.sub.cacheRead = 0;
+              if (e.sub.cacheCreate == null) e.sub.cacheCreate = 0;
               if (!e.subAgents) e.subAgents = {};
               if (!e.subCridAgent) e.subCridAgent = {};
               if (!e._subFileAgent) e._subFileAgent = {};
@@ -311,7 +313,7 @@
         input: 0, output: 0, cacheRead: 0, cacheCreate: 0,
         requests: 0, models: {}, first: 0, last: 0, compactions: 0,
         reqModels: {}, reqUsage: {}, subFiles: 0,
-        sub: { input: 0, output: 0, requests: 0 },
+        sub: { input: 0, output: 0, cacheRead: 0, cacheCreate: 0, requests: 0 },
         // 子代理按 agent 分组：动态（工具调用）、token、时长都要能单独看
         subAgents: {}, subCridAgent: {}, _subFileAgent: {},
         // 上下文变短事件（新版客户端压缩时不写 cmp_ 标记，只能从 token 轨迹看出来）
@@ -327,7 +329,7 @@
       h.input = h.output = h.cacheRead = h.cacheCreate = h.requests = 0;
       h.models = {}; h.first = h.last = 0; h.compactions = 0;
       h.reqModels = {}; h.reqUsage = {}; h._doneKeys = {};
-      h.sub = { input: 0, output: 0, requests: 0 };
+      h.sub = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0, requests: 0 };
       h.lastMainAt = 0; h.lastMainModel = '';
       h.subAgents = {}; h.subCridAgent = {}; h._subFileAgent = {};
       h.ctxDrops = []; h._lastInput = 0; h._lastDropAt = 0;
@@ -439,6 +441,7 @@
         // 否则用户看到一个 8M 的会话变成 33M 会以为统计坏了。
         if (isSub) {
           h.sub.input += i2; h.sub.output += o2;
+          h.sub.cacheRead += cr2; h.sub.cacheCreate += cc2;
           h.sub.requests += (u.requests || 1);
         }
         var ts = +d.timestamp || 0;
@@ -1214,7 +1217,15 @@
             input: hc.input, output: hc.output,
             cacheRead: hc.cacheRead, cacheCreate: hc.cacheCreate,
             requests: hc.requests, total: hc.input + hc.output,
-            sub: hc.sub || { input: 0, output: 0, requests: 0 },
+            sub: hc.sub || { input: 0, output: 0, cacheRead: 0, cacheCreate: 0, requests: 0 },
+            // 主代理口径 = 总数 - 子代理：账本要能分别看出"主 / 子"各花多少
+            main: {
+              input: hc.input - ((hc.sub && hc.sub.input) || 0),
+              output: hc.output - ((hc.sub && hc.sub.output) || 0),
+              cacheRead: hc.cacheRead - ((hc.sub && hc.sub.cacheRead) || 0),
+              cacheCreate: hc.cacheCreate - ((hc.sub && hc.sub.cacheCreate) || 0),
+              requests: hc.requests - ((hc.sub && hc.sub.requests) || 0)
+            },
             subFiles: hc.subFiles || 0
           };
         })(),

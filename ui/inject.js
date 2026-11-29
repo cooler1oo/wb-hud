@@ -1202,9 +1202,13 @@
       tk.title = "提示缓存（prompt cache）：上一轮发过的上下文被服务端缓存，下一轮直接复用，按更低的单价计费。\n"
         + "命中 " + tok(t.cacheRead) + " / 输入 " + tok(t.input) + "，命中率 " + hitPct.toFixed(1) + "%\n"
         + "累计输出 " + tok(t.output) + "，共 " + t.requests + " 次请求"
+        + (t.main
+          ? "\n主代理：输入 " + tok(t.main.input) + " / 输出 " + tok(t.main.output)
+            + "（" + (t.main.requests || 0) + " 次）"
+          : "")
         + (t.sub && t.sub.requests
-          ? "\n其中子代理：输入 " + tok(t.sub.input) + " / 输出 " + tok(t.sub.output)
-            + "（" + t.sub.requests + " 次请求）"
+          ? "\n子代理：输入 " + tok(t.sub.input) + " / 输出 " + tok(t.sub.output)
+            + "（" + t.sub.requests + " 次）"
           : "");
       addSide("缓存命中 " + hitPct.toFixed(1) + "%", tk.title);
     }
@@ -1214,10 +1218,9 @@
     }
     if (cfg("showSessionTokens", false)) {
       addSide(tok((t.input || 0) + (t.output || 0)) + " tok",
-        "本会话 token 总量（含缓存命中与子代理）：" + tok(t.total)
-        + (t.sub && t.sub.requests
-          ? "\n其中子代理输入 " + tok(t.sub.input) + " / 输出 " + tok(t.sub.output)
-          : ""));
+        "本会话 token 总量（含缓存命中，主代理 + 子代理）：" + tok(t.total)
+        + (t.main ? "\n主代理 " + tok((t.main.input || 0) + (t.main.output || 0)) : "")
+        + (t.sub && t.sub.requests ? "\n子代理 " + tok((t.sub.input || 0) + (t.sub.output || 0)) : ""));
     }
     if (cfg("showSpeed", false) && d.durationMs > 1000 && t.output) {
       var sp2 = (t.output / (d.durationMs / 1000)).toFixed(1);
@@ -1466,21 +1469,38 @@
       h.push(rowHTML("总 token", tok(t.total), "全部累计（明细已按 showTokenBreakdown 关闭）"));
       h.push(rowHTML("请求数", t.requests, "调用次数"));
     } else {
+    // 主 / 子分栏：总额那几行容易让人以为"这就是主代理花的"，实际含子代理。
+    // 先给三个总量，再给两张分栏表，各自的输入/输出/缓存/命中率/请求数都能单独看。
+    var tMain = t.main || null;
+    var tSub = (t.sub && t.sub.requests) ? t.sub : null;
+    h.push(rowHTML("合计", tok(t.total), "主代理 + 子代理 的 input+output 总和"));
     h.push(rowHTML("输入", tok(t.input), "inputTokens 累计（每轮重发上下文，数值很大是正常的）"));
     h.push(rowHTML("输出", tok(t.output), "outputTokens 累计"));
-    h.push(rowHTML("总计", tok(t.total), "totalTokens 累计（含子代理）"));
     h.push(rowHTML("缓存命中", tok(t.cacheRead), "来自 inputTokensDetails[].cached_tokens"));
     h.push(rowHTML("缓存写入", t.cacheCreate ? tok(t.cacheCreate) : "—",
       "本机日志没有 cache_creation 数据，ccusage 的这一列无法还原"));
     h.push(rowHTML("命中率", t.input ? (t.cacheRead / t.input * 100).toFixed(1) + "%" : "—", "命中 / 输入"));
-    h.push(rowHTML("请求数", t.requests, "调用次数（含子代理）"));
-    // 子代理消耗单列：一个"看起来 8M"的会话可能真实是 33M，不标出来就会被当成统计错误
-    if (t.sub && t.sub.requests) {
-      h.push(rowHTML("其中子代理", tok((t.sub.input || 0) + (t.sub.output || 0)),
-        "子代理（subagents/*.jsonl）的 input+output 累计，共 " + t.sub.requests + " 次请求"
-        + (t.subFiles ? "、" + t.subFiles + " 个日志文件" : "")
-        + "\n这些请求原先没有被计入，2026-11-28 修复"));
+    h.push(rowHTML("请求数", t.requests, "模型调用次数（含子代理）"));
+
+    function splitBlock(title, v, tip) {
+      if (!v) return;
+      var ti = v.input || 0, to = v.output || 0, tcr = v.cacheRead || 0;
+      var share = t.input ? (ti * 100 / t.input) : 0;
+      h.push("<div class='hud-sub'>" + esc(title) + " · 占输入 " + share.toFixed(1) + "%</div>");
+      h.push(rowHTML("输入", tok(ti) + (share ? "（" + share.toFixed(1) + "%）" : ""),
+        tip + "\ninputTokens 累计"));
+      h.push(rowHTML("输出", tok(to), tip + "\noutputTokens 累计"));
+      h.push(rowHTML("小计", tok(ti + to), "该侧 input+output"));
+      h.push(rowHTML("缓存命中", tok(tcr), "该侧 inputTokensDetails[].cached_tokens"));
+      h.push(rowHTML("命中率", ti ? (tcr / ti * 100).toFixed(1) + "%" : "—", "该侧 命中 / 输入"));
+      h.push(rowHTML("请求数", v.requests || 0, "该侧模型调用次数"));
     }
+    if (tMain) splitBlock("主代理", tMain,
+      "主线程（<会话ID>.jsonl）：你直接对话的那个代理");
+    if (tSub) splitBlock("子代理", tSub,
+      "子代理（subagents/*.jsonl）：派发出去干活的代理"
+      + (t.subFiles ? "，共 " + t.subFiles + " 个日志文件" : "")
+      + "\n这些请求原先没有被计入，2026-11-28 修复");
     }
 
     // 子代理分区：每个 agent 单独一行（token / 费用 / 时长），悬浮看动态
@@ -1567,7 +1587,10 @@
       d.sessions.forEach(function (x) {
         var nm = x.title ? String(x.title).slice(0, 16) : (x.id || "").slice(0, 8);
         var tks = x.tokens || ((x.input || 0) + (x.output || 0) + (x.cacheRead || 0) + (x.cacheCreate || 0));
-        var subNote = x.subTokens ? " · 其中子代理 " + tok(x.subTokens) : "";
+        var mainTokens = ((x.input || 0) + (x.output || 0)) - (x.subTokens || 0);
+        var subNote = x.subTokens
+          ? " · 主代理 " + tok(Math.max(0, mainTokens)) + " / 子代理 " + tok(x.subTokens)
+          : "";
         if (drawerMode === "fee") {
           h.push(rowHTML(nm, "¥" + ((x.fee || 0) >= 100 ? Math.round(x.fee || 0) : (x.fee || 0).toFixed(2)),
             (x.title ? x.title + " · " : "") + "会话 " + x.id + " · 费用 ¥" + (x.fee || 0).toFixed(4) + subNote));
