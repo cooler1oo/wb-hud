@@ -377,3 +377,32 @@ Chromium 渲染 → VERIFY PASS 23/23
 python tools/test_billing.py → 42 项通过
 node scripts/test_hist_scan.js → PASS
 ```
+
+---
+
+## 2026-11-29 新增：侧栏子代理 token 细分到每个 agent
+
+### 背景
+一个会话常同时派发多个子代理（技术设计7 实测 3 个，数额 174M/163M/16.5M），
+只给「子代理合计」看不出谁最贵。
+
+### 实现
+- 侧栏在 `主 X / 子 Y` 之后，按 agent 各占一行：`software-architect 174.03M`
+- 超过 4 个只列前 4（`subAgents` 已按 token 降序），其余汇总为「其余 N 个 X」
+- 悬浮给每个 agent 的：token、占会话比例、输入/输出、文件数、请求数、时长、费用
+- 名字超 18 字符截断加 `…`（侧栏宽 233px）
+- 数据侧无改动，复用 `d.subAgents[]`；开关沿用 `showMainSubSplit`
+
+### 验证
+```
+Chromium 渲染 → VERIFY PASS 25/25
+  侧栏标签实测：["缓存命中 83.3%", "主 1.00M / 子 5.00M",
+                "software-architect 107.24M", "software-engineer 77.10M", "压缩 0 · 重建 2"]
+边界 5/5（node 直跑渲染逻辑）：
+  1 个 agent   → 不出「其余」
+  5 个 agent   → a1..a4 + 「其余 1 个 100k」
+  长名         → software-product-m… 3.00M
+  token 为 0   → idle 0（仍显示）
+  无子代理     → 只有「主 1.00M」
+python tools/test_billing.py → 42 项通过；test_hist_scan → PASS；ruff → All checks passed
+```

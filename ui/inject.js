@@ -1236,6 +1236,30 @@
       }
       _tip += "\n\n合计 " + tok((t.input || 0) + (t.output || 0)) + "（主 + 子）";
       addSide(_txt, _tip);
+
+      // 子代理细分：一个会话常同时派发多个 agent，只给合计看不出谁最贵。
+      // 超过 4 个只列前 4（已按 token 降序），其余汇总，避免把侧栏撑爆。
+      var _sa = (d.subAgents || []);
+      if (_sa.length > 1) {
+        var _show = _sa.slice(0, 4);
+        var _rest = _sa.slice(4);
+        _show.forEach(function (a) {
+          var _tk = (a.input || 0) + (a.output || 0);
+          var _nm = a.name.length > 18 ? a.name.slice(0, 18) + "…" : a.name;
+          var _p = _pct(_tk);
+          addSide(_nm + " " + tok(_tk),
+            "子代理：" + a.name
+            + "\ntoken " + tok(_tk) + "，占会话 " + _p
+            + "\n  输入 " + tok(a.input) + " / 输出 " + tok(a.output)
+            + "\n文件 " + (a.files || 0) + " 个 · 请求 " + (a.turns || 0) + " 次 · 时长 " + fmtDur(a.ms)
+            + (a.fee ? "\n费用 ¥" + a.fee.toFixed(2) : ""));
+        });
+        if (_rest.length) {
+          var _rs = _rest.reduce(function (n, a) { return n + (a.input || 0) + (a.output || 0); }, 0);
+          addSide("其余 " + _rest.length + " 个 " + tok(_rs),
+            "还有 " + _rest.length + " 个子代理未逐个列出，合计 " + tok(_rs));
+        }
+      }
     }
     if (cfg("showSessionTokens", false)) {
       addSide(tok((t.input || 0) + (t.output || 0)) + " tok",
