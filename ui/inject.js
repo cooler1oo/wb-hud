@@ -181,6 +181,7 @@
     showSpeed: false,
     showTokenBreakdown: true,
     showSessionTokens: false,
+    showMainSubSplit: true,          // 侧栏直接显示主/子代理 token 数额
     showSessionName: false,
     showSessionStartDate: false,
     showLastResponseAt: false,
@@ -625,6 +626,7 @@
       chip("showSpeed", "生成速度", "开启后显示输出速度（tokens/s），可判断模型是否卡顿。"),
       chip("showTokenBreakdown", "Token 明细", "开启后账本显示输入/输出/缓存的分项。关闭后只显示总数。"),
       chip("showSessionTokens", "会话 token 总量", "开启后显示本会话累计 token 数。"),
+      chip("showMainSubSplit", "主/子 token 分栏", "侧栏直接显示主代理、子代理各自消耗的 token 数额（不用点开账本）。"),
       chip("showSessionName", "会话名称", "开启后显示会话标题。"),
       chip("showSessionStartDate", "会话开始日期", "开启后显示会话是哪天开始的。"),
       chip("showLastResponseAt", "最近回复时间", "开启后显示最后一次回复的时间。"),
@@ -1215,6 +1217,25 @@
     if (cfg("showPromptCache", false) && (t.cacheRead || t.cacheCreate)) {
       addSide("cache " + tok(t.cacheRead) + (t.cacheCreate ? "+" + tok(t.cacheCreate) : ""),
         "提示缓存：读命中 " + tok(t.cacheRead) + " / 写入 " + (t.cacheCreate ? tok(t.cacheCreate) : "无字段"));
+    }
+    // 侧栏直接给数额：只看百分比看不出"谁花的"，必须给绝对值
+    if (cfg("showMainSubSplit", true) && t.main && t.input) {
+      var _mt = (t.main.input || 0) + (t.main.output || 0);
+      var _st = (t.sub && t.sub.requests) ? ((t.sub.input || 0) + (t.sub.output || 0)) : 0;
+      var _pct = function (v) { return t.input ? (v * 100 / t.input).toFixed(1) + "%" : "—"; };
+      var _txt = _st ? ("主 " + tok(_mt) + " / 子 " + tok(_st)) : ("主 " + tok(_mt));
+      var _tip = "主代理（你直接对话的这个）：" + tok(_mt)
+        + "\n  输入 " + tok(t.main.input) + "，占 " + _pct(t.main.input)
+        + "\n  输出 " + tok(t.main.output)
+        + "\n  请求 " + (t.main.requests || 0) + " 次";
+      if (_st) {
+        _tip += "\n\n子代理（派出去干活的）：" + tok(_st)
+          + "\n  输入 " + tok(t.sub.input) + "，占 " + _pct(t.sub.input)
+          + "\n  输出 " + tok(t.sub.output)
+          + "\n  请求 " + t.sub.requests + " 次";
+      }
+      _tip += "\n\n合计 " + tok((t.input || 0) + (t.output || 0)) + "（主 + 子）";
+      addSide(_txt, _tip);
     }
     if (cfg("showSessionTokens", false)) {
       addSide(tok((t.input || 0) + (t.output || 0)) + " tok",
