@@ -1246,10 +1246,14 @@
         _show.forEach(function (a) {
           var _tk = (a.input || 0) + (a.output || 0);
           var _nm = a.name.length > 18 ? a.name.slice(0, 18) + "…" : a.name;
-          var _p = _pct(_tk);
+          // 分母必须是子代理合计，不能是会话总输入：
+          // agent 的 token 是子代理内部的一部分，除以含主代理的总数会得到
+          // "三个 agent 占比加起来只有 60%" 这种谁也看不懂的数。
+          var _subBase = (t.sub && t.sub.input) ? t.sub.input : 0;
+          var _p = _subBase ? (_tk * 100 / _subBase).toFixed(1) + "%" : "—";
           addSide(_nm + " " + tok(_tk),
             "子代理：" + a.name
-            + "\ntoken " + tok(_tk) + "，占会话 " + _p
+            + "\ntoken " + tok(_tk) + "，占子代理总量 " + _p
             + "\n  输入 " + tok(a.input) + " / 输出 " + tok(a.output)
             + "\n文件 " + (a.files || 0) + " 个 · 请求 " + (a.turns || 0) + " 次 · 时长 " + fmtDur(a.ms)
             + (a.fee ? "\n费用 ¥" + a.fee.toFixed(2) : ""));
