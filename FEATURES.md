@@ -440,4 +440,11 @@ node scripts/test_hist_scan.js → PASS（新增 6 项：main 存在/轮次步�
   正常 3 行 / 仅主代理(0 步) / 无数据(空) / 5 个子代理只显示 3 / stale 变淡
 真实会话 7ec80506：主代理 第10轮 15步；engineer 第7轮8步 / architect 第15轮12步 / product-manager 第5轮6步
 python tools/test_billing.py → 42 项通过；ruff → All checks passed
+
+真浏览器验证（tools/gen_verify_page.py，新增）：
+  把真实 inject.js 装进带客户端类名的 DOM 壳（cr-message-list-viewport 等），
+  用 __wbHud 桩驱动 boot()，读 #wb-hud-side 真实 DOM
+  → VERIFY PASS 8/8
+  侧栏文本：主代理 第 12 轮 7 步 / software-archi… 第 2 轮 5 步 / software-engin… 第 1 轮 3 步 / 上下文占用 38%
+  位置校验：liveTop=76 < heroTop=171（确实在上下文占用之上），块高 93px
 ```
