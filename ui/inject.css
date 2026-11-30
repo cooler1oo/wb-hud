@@ -213,6 +213,16 @@
 /* 数据陈旧时整块变淡，避免把旧数当实时 */
 #wb-hud-side .hud-live.stale { opacity: .45; }
 
+/* 主/子代理 token 消耗：紧跟实时进度，用两列让小数值不换行 */
+#wb-hud-side .hud-subtokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+#wb-hud-side .hud-subtokens:empty { display: none; }
+
 /* 主角区：上下文占用 */
 #wb-hud-side .hud-hero { padding: 14px 14px 12px; }
 #wb-hud-side .hud-hero-top {

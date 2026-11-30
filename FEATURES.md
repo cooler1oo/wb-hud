@@ -448,3 +448,37 @@ python tools/test_billing.py → 42 项通过；ruff → All checks passed
   侧栏文本：主代理 第 12 轮 7 步 / software-archi… 第 2 轮 5 步 / software-engin… 第 1 轮 3 步 / 上下文占用 38%
   位置校验：liveTop=76 < heroTop=171（确实在上下文占用之上），块高 93px
 ```
+
+---
+
+## 2026-11-30 侧栏重排：token 上顶、上下文占用沉底
+
+### 需求
+「上下文显示放最底，子代理/主代理 token 消耗放顶上来」。
+
+### 关键难点
+所有行原本共用 `#wb-side-tags` 一个容器（`addSide` 全往里塞），
+整体上移会把模型名、缓存命中、压缩次数、启动目录等**杂项一并带上去**。
+所以不是"移动某块"，而是必须按语义拆容器。
+
+### 实现
+- `addSide(text, tip, box)` 增加第三参，可指定目标容器
+- 新增 `<div class="hud-subtokens" id="wb-side-tokens">`，只装主/子 token 与各 agent 明细
+- `hud-hero`（上下文占用）整块从 `h5` 开头移到 `hud-tags` 之后
+- 新顺序：**实时轮次步数 → 主/子 token → 费用 → 子代理分区 → 杂项 → 上下文占用**
+- `.hud-subtokens` 用 flex 布局，`:empty` 时 `display:none` 不占位
+- 边界变体由 `WB_VERIFY_NOSUB=1 python tools/gen_verify_page.py` 生成，不改断言代码
+
+### 验证
+```
+真浏览器 VERIFY PASS 12/12
+  侧栏文本：主代理 第 12 轮 7 步 / 主 1.00M / 子 184.33M /
+           software-architect 107.24M / 本会话 费用 ¥16.60 / 子代理 · 2 个 /
+           缓存命中 311.2% / 上下文占用 38%
+  坐标：live=76 < tokens=171 < rows=269 < tags=532 < hero=566
+边界（WB_VERIFY_NOSUB=1）：
+  文本：主代理 第 3 轮 2 步 / 主 1.00M / 本会话 费用 / 缓存命中 / 上下文占用 38%
+  坐标：live=76 < tokens=121 < rows=164 < hero=325
+  只显示「主 1.00M」，无「子 0」
+python tools/test_billing.py → 42 项通过；test_hist_scan → PASS；ruff → All checks passed
+```

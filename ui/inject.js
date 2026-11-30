@@ -855,7 +855,7 @@
   // ---------- 渲染 ----------
   var lastData = null;
   var lastSessionList = [];   // 最近一次 payload 的会话列表（切换器数据源）
-  var sideTagsBox = null, sideActBox = null, sideActTitle = null;
+  var sideTagsBox = null, sideTokensBox = null, sideActBox = null, sideActTitle = null;
 
   function renderExtra(d) {
     if (!d || d.error || d.empty || !sideActBox) return;
@@ -997,26 +997,8 @@
           + rowsL.join("") + "</div>");
       }
     }
-    // 主角：上下文占用（唯一的大数字）
-    h5.push("<div class='hud-hero'>");
-    h5.push("<div class='hud-hero-top'>"
-      + "<span class='hud-hero-k'>上下文占用</span>"
-      + "<span class='hud-hero-pct " + ctxCls + "'>" + pct.toFixed(0) + "%</span></div>");
-    h5.push("<div class='hud-meter'><div class='hud-meter-fill " + ctxCls + "' style='width:"
-      + Math.min(100, pct).toFixed(1) + "%'></div></div>");
-    var sessName = (d.session && d.session.title) ? String(d.session.title) : "";
-    if (sessName.length > 18) sessName = sessName.slice(0, 18) + "…";
-    h5.push("<div class='hud-hero-sub'>已用 " + tok(used) + " · 窗口 " + tok(size)
-      + (t.requests ? " · " + t.requests + " 次请求" : "") + "</div>");
-    if (sessName) {
-      var srcTag = "", srcTip = "";
-      if (d.sessionSource === "anchor") { srcTag = "⚓ "; srcTip = "已手动锚定；点击「工作台」可改为自动跟随"; }
-      else if (d.sessionSource === "route") { srcTag = "◎ "; srcTip = "自动跟随你当前打开的会话；点击「工作台」可手动锚定"; }
-      else { srcTag = "↻ "; srcTip = "未识别到当前会话，回退为最近活动"; }
-      h5.push("<div class='hud-hero-sess' title='" + srcTip + "'>"
-        + srcTag + esc(sessName) + "</div>");
-    }
-    h5.push("</div>");
+    // 主/子代理 token 消耗：使用者最关心的"钱花在谁身上"，紧跟实时进度
+    h5.push("<div class='hud-subtokens' id='wb-side-tokens'></div>");
     // 次要信息：账本汇总。单位三选一：auto（跟随最近一次请求）/ credit / fee
     var mode = sessionUnit(d);
     var inFee = (mode === "fee");
@@ -1106,8 +1088,29 @@
     h5.push("<div id='wb-side-act'></div>");
     h5.push("<div class='hud-sec' id='wb-side-tag-title' style='display:none'>信息</div>");
     h5.push("<div class='hud-tags' id='wb-side-tags'></div>");
+    // 主角：上下文占用（唯一的大数字）
+    h5.push("<div class='hud-hero'>");
+    h5.push("<div class='hud-hero-top'>"
+      + "<span class='hud-hero-k'>上下文占用</span>"
+      + "<span class='hud-hero-pct " + ctxCls + "'>" + pct.toFixed(0) + "%</span></div>");
+    h5.push("<div class='hud-meter'><div class='hud-meter-fill " + ctxCls + "' style='width:"
+      + Math.min(100, pct).toFixed(1) + "%'></div></div>");
+    var sessName = (d.session && d.session.title) ? String(d.session.title) : "";
+    if (sessName.length > 18) sessName = sessName.slice(0, 18) + "…";
+    h5.push("<div class='hud-hero-sub'>已用 " + tok(used) + " · 窗口 " + tok(size)
+      + (t.requests ? " · " + t.requests + " 次请求" : "") + "</div>");
+    if (sessName) {
+      var srcTag = "", srcTip = "";
+      if (d.sessionSource === "anchor") { srcTag = "⚓ "; srcTip = "已手动锚定；点击「工作台」可改为自动跟随"; }
+      else if (d.sessionSource === "route") { srcTag = "◎ "; srcTip = "自动跟随你当前打开的会话；点击「工作台」可手动锚定"; }
+      else { srcTag = "↻ "; srcTip = "未识别到当前会话，回退为最近活动"; }
+      h5.push("<div class='hud-hero-sess' title='" + srcTip + "'>"
+        + srcTag + esc(sessName) + "</div>");
+    }
+    h5.push("</div>");
     sideBody.innerHTML = h5.join("");
     sideTagsBox = sideBody.querySelector("#wb-side-tags");
+    sideTokensBox = sideBody.querySelector("#wb-side-tokens");
     sideActBox = sideBody.querySelector("#wb-side-act");
     sideActTitle = sideBody.querySelector("#wb-side-act-title");
     renderExtra(d);   // 动态行最后画，确保挂进新 DOM
@@ -1123,11 +1126,12 @@
     }
     l1.innerHTML = "";
     if (sideTagsBox) sideTagsBox.innerHTML = "";
-    function addSide(text, tip) {
-      if (!text || !sideTagsBox) return;
+    function addSide(text, tip, box) {
+      var host = box || sideTagsBox;
+      if (!text || !host) return;
       var sp = el("span", "hud-tag", text);
       if (tip) sp.title = tip;
-      sideTagsBox.appendChild(sp);
+      host.appendChild(sp);
     }
     // 自定义行（位置=首行）
     if (A.customLine && A.customLinePosition === "first") {
@@ -1259,7 +1263,7 @@
           + "\n  请求 " + t.sub.requests + " 次";
       }
       _tip += "\n\n合计 " + tok((t.input || 0) + (t.output || 0)) + "（主 + 子）";
-      addSide(_txt, _tip);
+      addSide(_txt, _tip, sideTokensBox);
 
       // 子代理细分：一个会话常同时派发多个 agent，只给合计看不出谁最贵。
       // 超过 4 个只列前 4（已按 token 降序），其余汇总，避免把侧栏撑爆。
@@ -1280,12 +1284,12 @@
             + "\ntoken " + tok(_tk) + "，占子代理总量 " + _p
             + "\n  输入 " + tok(a.input) + " / 输出 " + tok(a.output)
             + "\n文件 " + (a.files || 0) + " 个 · 请求 " + (a.turns || 0) + " 次 · 时长 " + fmtDur(a.ms)
-            + (a.fee ? "\n费用 ¥" + a.fee.toFixed(2) : ""));
+            + (a.fee ? "\n费用 ¥" + a.fee.toFixed(2) : ""), sideTokensBox);
         });
         if (_rest.length) {
           var _rs = _rest.reduce(function (n, a) { return n + (a.input || 0) + (a.output || 0); }, 0);
           addSide("其余 " + _rest.length + " 个 " + tok(_rs),
-            "还有 " + _rest.length + " 个子代理未逐个列出，合计 " + tok(_rs));
+            "还有 " + _rest.length + " 个子代理未逐个列出，合计 " + tok(_rs), sideTokensBox);
         }
       }
     }

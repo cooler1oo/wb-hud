@@ -17,6 +17,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 OUT = os.path.join(PLUGIN, ".verify", "index.html")
+OUT_NOSUB = os.path.join(PLUGIN, ".verify", "nosub.html")
 
 PAYLOAD = {
     "session": {
@@ -124,6 +125,17 @@ function ok(n, p, d) { window.__VERIFY__.push({ name: n, pass: !!p, detail: Stri
     ok('侧栏有主/子 token 数额',
       /主\s*[\d.]+[kM]\s*\/\s*子\s*[\d.]+[kM]/.test(side), side.slice(0, 360));
     ok('状态条已渲染', !!barEl && bar.length > 0, bar.slice(0, 160));
+    // ---- 侧栏顺序：token 消耗上顶、上下文占用最底 ----
+    var iMain = side.indexOf('主 1.00M'), iFee = side.indexOf('本会话'),
+        iCtx = side.indexOf('上下文占用'), iSubSec = side.indexOf('子代理 · 2 个'),
+        iCache = side.indexOf('缓存命中');
+    ok('token 消耗在费用之前', iMain >= 0 && iFee >= 0 && iMain < iFee,
+      'iMain=' + iMain + ' iFee=' + iFee);
+    ok('上下文占用在最底（在子代理分区之后）', iCtx >= 0 && iSubSec >= 0 && iCtx > iSubSec,
+      'iCtx=' + iCtx + ' iSubSec=' + iSubSec);
+    ok('上下文占用在费用之后', iCtx > iFee, 'iCtx=' + iCtx + ' iFee=' + iFee);
+    ok('杂项缓存命中不被带到最顶', iCache >= 0 && iCache > iMain,
+      'iCache=' + iCache + ' iMain=' + iMain);
   } catch (e) {
     document.title = 'VERIFY ERROR :: ' + e.message;
     return;
@@ -137,18 +149,38 @@ function ok(n, p, d) { window.__VERIFY__.push({ name: n, pass: !!p, detail: Stri
 </body></html>"""
 
 
+def _no_sub_variant(payload):
+    """无子代理变体：给边界验证用。只改数据，不改断言代码。"""
+    payload["tokens"]["sub"] = {"input": 0, "output": 0, "cacheRead": 0,
+                                "cacheCreate": 0, "requests": 0}
+    payload["tokens"]["main"] = {"input": 1001000, "output": 2000, "cacheRead": 900000,
+                                 "cacheCreate": 0, "requests": 667}
+    payload["tokens"]["input"] = 1001000
+    payload["tokens"]["output"] = 2000
+    payload["tokens"]["total"] = 1003000
+    payload["subAgents"] = []
+    payload["live"] = {"main": {"turn": 3, "steps": 2, "crid": "x", "at": 1796000000000},
+                       "subs": []}
+    return payload
+
+
 def main():
     ui = os.path.join(PLUGIN, "ui")
     js = open(os.path.join(ui, "inject.js"), encoding="utf-8").read()
     css = open(os.path.join(ui, "inject.css"), encoding="utf-8").read()
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    payload = PAYLOAD
+    no_sub = bool(os.environ.get("WB_VERIFY_NOSUB"))
+    if no_sub:
+        payload = _no_sub_variant(json.loads(json.dumps(PAYLOAD)))
     html = (HTML
-            .replace("__PAYLOAD_JSON__", json.dumps(PAYLOAD, ensure_ascii=False))
+            .replace("__PAYLOAD_JSON__", json.dumps(payload, ensure_ascii=False))
             .replace("__CSS_JSON__", json.dumps(css))
             .replace("__INJECT_JS__", js))
-    with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
+    target = OUT_NOSUB if no_sub else OUT
+    with open(target, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(html)
-    print("已生成 %s（%.1f KB）" % (OUT, os.path.getsize(OUT) / 1024))
+    print("已生成 %s（%.1f KB）" % (target, os.path.getsize(target) / 1024))
     return 0
 
 
