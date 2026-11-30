@@ -409,3 +409,35 @@ Chromium 渲染 → VERIFY PASS 25/25
   无子代理     → 只有「主 1.00M」
 python tools/test_billing.py → 42 项通过；test_hist_scan → PASS；ruff → All checks passed
 ```
+
+---
+
+## 2026-11-30 新增：侧栏顶部实时显示「轮次 · 步数」
+
+### 需求
+主代理与每个子代理各自「第几轮 / 本轮第几步」需要实时可见，放在侧栏**最上面**
+（上下文占用之前），不要放在下面。
+
+### 术语（小白解释）
+- **轮次**：你说的每一句话算一轮；模型内部可能连续调很多次工具才答完
+- **步数**：这一轮里模型已经调工具的次数（一次模型调用算一步）
+
+### 实现
+- 主进程：新增 `liveOf(h)`，输出 `payload.live = {main:{turn,steps,crid,at}, subs:[{name,turn,steps,crid,at}]}`
+  - 轮次 = 该侧出现过的 `conversationRequestId` 个数
+  - 步数 = 最近一轮内的 usage 行数（与 `reqUsage[crid].steps` 同口径）
+  - 子代理按最近活动降序；主代理取最后活跃那一轮
+- 界面：`hud-live` 区块插在 `hud-hero` **之前**，三列布局（名称 / 第 N 轮 / X 步）
+  - 主代理行加粗；子代理最多 3 行；名字超 14 字符截断
+  - 数据超过 3 个 tick 未更新时整块 `.stale` 变淡，不伪装实时
+- 开关 `showLiveSteps`（默认开）
+
+### 验证
+```
+node scripts/test_hist_scan.js → PASS（新增 6 项：main 存在/轮次步数/子代理覆盖/取最近轮/降序）
+  切片测试：architect 3 个 crid → 第 3 轮；engineer 1 个 crid → 第 1 轮
+渲染边界（node 直跑真实代码段）5/5：
+  正常 3 行 / 仅主代理(0 步) / 无数据(空) / 5 个子代理只显示 3 / stale 变淡
+真实会话 7ec80506：主代理 第10轮 15步；engineer 第7轮8步 / architect 第15轮12步 / product-manager 第5轮6步
+python tools/test_billing.py → 42 项通过；ruff → All checks passed
+```

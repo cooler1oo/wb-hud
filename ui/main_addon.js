@@ -366,6 +366,42 @@
       return h;
     }
 
+    // 实时进度：主代理与每个子代理各自的「第几轮 / 本轮第几步」。
+    // 轮次 = 该侧出现过的 conversationRequestId 个数；步数 = 最近一轮内的 usage 行数
+    // （一次模型调用算一步，与 reqUsage[crid].steps 同口径）。
+    function liveOf(h) {
+      if (!h || !h.reqUsage) return { main: null, subs: [] };
+      var mainLast = null, mainTurns = 0, subsMap = {}, subTurns = {};
+      for (var c in h.reqUsage) {
+        var r = h.reqUsage[c];
+        if (!r || (!r.input && !r.output)) continue;
+        var ag = h.subCridAgent ? h.subCridAgent[c] : null;
+        var at = r.last || r.first || 0;
+        if (ag) {
+          subTurns[ag] = (subTurns[ag] || 0) + 1;
+          if (!subsMap[ag] || at > subsMap[ag].at) {
+            subsMap[ag] = { name: ag, steps: r.steps || 0, crid: c, at: at };
+          }
+        } else {
+          mainTurns += 1;
+          if (!mainLast || at > mainLast.at) {
+            mainLast = { steps: r.steps || 0, crid: c, at: at };
+          }
+        }
+      }
+      var subs = [];
+      for (var n in subsMap) {
+        subs.push({ name: n, turn: subTurns[n] || 1, steps: subsMap[n].steps,
+                    crid: subsMap[n].crid, at: subsMap[n].at });
+      }
+      subs.sort(function (a, b) { return b.at - a.at; });
+      return {
+        main: mainLast ? { turn: mainTurns, steps: mainLast.steps,
+                           crid: mainLast.crid, at: mainLast.at } : null,
+        subs: subs
+      };
+    }
+
     function scanHistFile(h, sid, file, isSub) {
       var fk = _fkey(file);
       var sc = HSCAN[fk] || (HSCAN[fk] = { offset: 0, partial: '' });
@@ -1299,6 +1335,8 @@
           return out.slice(0, 8);
         })(),
         scanPending: scanPending,
+        // 实时进度：主代理与每个子代理各自的"第几轮 / 本轮第几步"
+        live: liveOf(HIST[String(cur.session_id)]),
         // 触发 1000 行上限时明确告知，避免"累计"看起来是精确值其实是截断值
         rowsCapped: (db.rows || []).length >= 1000,
         at: Date.now()

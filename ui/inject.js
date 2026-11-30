@@ -182,6 +182,7 @@
     showTokenBreakdown: true,
     showSessionTokens: false,
     showMainSubSplit: true,          // 侧栏直接显示主/子代理 token 数额
+    showLiveSteps: true,             // 侧栏顶部实时显示轮次/步数
     showSessionName: false,
     showSessionStartDate: false,
     showLastResponseAt: false,
@@ -627,6 +628,7 @@
       chip("showTokenBreakdown", "Token 明细", "开启后账本显示输入/输出/缓存的分项。关闭后只显示总数。"),
       chip("showSessionTokens", "会话 token 总量", "开启后显示本会话累计 token 数。"),
       chip("showMainSubSplit", "主/子 token 分栏", "侧栏直接显示主代理、子代理各自消耗的 token 数额（不用点开账本）。"),
+      chip("showLiveSteps", "实时轮次/步数", "侧栏顶部显示主代理与子代理各自「第几轮 · 本轮第几步」，每秒刷新。"),
       chip("showSessionName", "会话名称", "开启后显示会话标题。"),
       chip("showSessionStartDate", "会话开始日期", "开启后显示会话是哪天开始的。"),
       chip("showLastResponseAt", "最近回复时间", "开启后显示最后一次回复的时间。"),
@@ -973,6 +975,28 @@
     }
     var h5 = [];
     var ctxCls = pct >= A.contextCrit ? "danger" : (pct >= A.contextWarn ? "warn" : "");
+    // 实时进度：这是"现在到哪了"，比上下文百分比更该放最上面
+    if (cfg("showLiveSteps", true) && d.live) {
+      var lv = d.live, rowsL = [];
+      if (lv.main) {
+        rowsL.push("<div class='hud-live-row'><span class='hud-live-k'>主代理</span>"
+          + "<span class='hud-live-v'>第 " + lv.main.turn + " 轮</span>"
+          + "<span class='hud-live-s'>" + lv.main.steps + " 步</span></div>");
+      }
+      (lv.subs || []).slice(0, 3).forEach(function (a) {
+        var nmL = a.name.length > 14 ? a.name.slice(0, 14) + "…" : a.name;
+        rowsL.push("<div class='hud-live-row'><span class='hud-live-k'>" + esc(nmL) + "</span>"
+          + "<span class='hud-live-v'>第 " + a.turn + " 轮</span>"
+          + "<span class='hud-live-s'>" + a.steps + " 步</span></div>");
+      });
+      if (rowsL.length) {
+        h5.push("<div class='hud-live" + (stale ? " stale" : "") + "' title='"
+          + "轮次：你说的每句话算一轮，模型内部可能要连续调很多次工具才答完\n"
+          + "步数：这一轮里模型已经调用工具的累计次数\n"
+          + "—— 数字随每秒刷新，灰掉表示数据超过 3 秒未更新'>"
+          + rowsL.join("") + "</div>");
+      }
+    }
     // 主角：上下文占用（唯一的大数字）
     h5.push("<div class='hud-hero'>");
     h5.push("<div class='hud-hero-top'>"

@@ -46,7 +46,7 @@ function cridMs(id) {
 const HIST = {}, HSCAN = {}, FILES = {};
 const fileMap = () => FILES;
 const api = new Function("fs", "path", "fileMap", "HIST", "HSCAN", "_fkey", "_cached", "cridMs",
-  block + "\nreturn { histOf: histOf, subFiles: subFiles };")(
+  block + "\nreturn { histOf: histOf, subFiles: subFiles, liveOf: liveOf };")(
   fs, path, fileMap, HIST, HSCAN, _fkey, _cached, cridMs);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wb-hist-"));
@@ -141,6 +141,27 @@ try {
   ok("architect 时长 = 文件跨度之和（≈3 分钟，而非跨到 t2 的 9 分钟）",
     Math.abs(archMs - (t1 - t0)) < 5, archMs + " vs 首尾差 " + (t2 - t0));
   ok("会话合计仍正确（1,000 + 3,000,100 + 500,000）", h2.input === 3501100, String(h2.input));
+
+  // ---- 实时进度：当前轮次 / 本轮步数（主代理与每个子代理各自算）----
+  // SID2 的数据：主代理 1 条请求；architect 2 轮（第1轮 1 步、第2轮 1 步）；
+  // engineer 1 轮 1 步。步数 = 同一 crid 下的 usage 行数。
+  const live = api.liveOf(h2) || {};
+  ok("live.main 存在", !!live.main, JSON.stringify(live));
+  ok("主代理轮次=1、步数=1", live.main && live.main.turn === 1 && live.main.steps === 1,
+    JSON.stringify(live.main));
+  const lsubs = live.subs || [];
+  ok("live.subs 覆盖 2 个子代理", lsubs.length === 2, JSON.stringify(lsubs.map(x => x.name)));
+  const archLive = lsubs.find(x => x.name === "software-architect");
+  // architect 有 3 个不同 crid（184700 / 184701 / 184900）→ 第 3 轮；
+  // toolRow 不带 usage，不计步数，所以每轮都是 1 步
+  ok("architect 轮次=3、最近一轮步数=1",
+    archLive && archLive.turn === 3 && archLive.steps === 1, JSON.stringify(archLive));
+  ok("architect 取最近活动的那一轮（crid 184900）",
+    archLive && archLive.crid === "01a21d6ab91b7a8783dbc6b9cb184900", JSON.stringify(archLive));
+  // engineer 只有 1 个 crid，轮次 1
+  const engLive = lsubs.find(x => x.name === "software-engineer");
+  ok("engineer 轮次=1、步数=1", engLive && engLive.turn === 1 && engLive.steps === 1,
+    JSON.stringify(engLive));
 
   // ---- 上下文变短（重建）事件：压缩标记之外的第二类信号 ----
   // 背景：新版客户端压缩时不再写 cmp_ 标记（技术设计6 实测：0 标记，但 input 三次下跌

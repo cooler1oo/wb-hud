@@ -174,6 +174,45 @@
 #wb-hud-side .hud-scroll::-webkit-scrollbar { width: 4px; }
 #wb-hud-side .hud-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 2px; }
 
+/* 实时进度：轮次 / 步数（放在上下文占用之前，是最"现在在哪"的信息） */
+#wb-hud-side .hud-live {
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+  margin-bottom: 2px;
+}
+#wb-hud-side .hud-live-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+#wb-hud-side .hud-live-k {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--wb-fg);
+}
+#wb-hud-side .hud-live-row:first-child .hud-live-k { font-weight: 600; }
+#wb-hud-side .hud-live-v {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--wb-fg-dim);
+}
+#wb-hud-side .hud-live-s {
+  flex: 0 0 auto;
+  min-width: 44px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wb-fg);
+}
+/* 数据陈旧时整块变淡，避免把旧数当实时 */
+#wb-hud-side .hud-live.stale { opacity: .45; }
+
 /* 主角区：上下文占用 */
 #wb-hud-side .hud-hero { padding: 14px 14px 12px; }
 #wb-hud-side .hud-hero-top {
