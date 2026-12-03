@@ -12,6 +12,10 @@ sys.path.insert(0, HERE)
 import patch
 import _proc
 
+# 供 tools/test_install_replace.py 直接取用（单测从本模块加载）。
+# 实现放在 patch.py（真正做替换的地方），这里只是重导出，避免两处实现漂移。
+replace_with_retry = patch.replace_with_retry
+
 EXE = patch.EXE
 LOG = os.path.join(HERE, "install.log")
 LOG_MAX_LINES = 500

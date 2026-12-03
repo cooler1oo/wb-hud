@@ -46,3 +46,7 @@ jobs:
       # 所以在 CI 上也能跑，不会假绿也不会假红。
       - name: 计费回归测试
         run: python tools/test_billing.py
+
+      # 安装替换必须能扛住 Windows 句柄释放延迟（2026-12-03 WinError 5 回归）
+      - name: 安装替换重试
+        run: python tools/test_install_replace.py

@@ -18,6 +18,7 @@ import json
 import struct
 import shutil
 import hashlib
+import time
 
 APP = r"D:\workbuddy"
 RES = os.path.join(APP, "resources")
@@ -399,6 +400,42 @@ def fingerprint(path):
     return "%d-%s" % (st.st_size, h.hexdigest()[:16])
 
 
+
+def replace_with_retry(src, dst, retries=40, delay=0.25):
+    """把 src 覆盖到 dst，遇到「文件被占用」时重试。
+
+    为什么需要（2026-12-03 实测）：install 关闭客户端后 1 秒就去替换 asar，
+    直接撞上 PermissionError(WinError 5)。根因是
+    **tasklist 里进程消失 ≠ 文件句柄已释放** —— Windows 上进程退出与句柄
+    回收之间有时序间隙，尤其 700MB+ 的渲染进程。原代码一旦 tasklist 查不到
+    就 return，紧接着 os.replace 必然失败。
+
+    这里用「实际尝试替换」作为唯一可靠的探针：成功即句柄已释放，
+    失败就退避重试，而不是去猜进程状态。
+
+    返回 True 表示已替换；重试耗尽抛 RuntimeError（含可操作指引）。
+    """
+    last = None
+    for i in range(max(1, retries)):
+        try:
+            os.replace(src, dst)
+            return True
+        except PermissionError as e:
+            last = e
+        except OSError as e:
+            # WinError 5 / 32 都归为「被占用」，其余错误直接抛
+            if getattr(e, "winerror", None) in (5, 32):
+                last = e
+            else:
+                raise
+        if i < retries - 1:
+            time.sleep(delay)
+    raise RuntimeError(
+        "无法替换 %s：文件仍被占用（%s）。\n"
+        "  请确认客户端已完全关闭（托盘也要退出）后重试；\n"
+        "  若仍失败，重启电脑可释放残留句柄。" % (os.path.basename(dst), last)
+    )
+
 def verify():
     """校验当前安装状态：asar 头哈希是否与 exe 内记录一致 + 注入标记是否存在。
 
@@ -428,7 +465,7 @@ def install():
     try:
         new_hash, report = build(ASAR_BAK, tmp)
         old, cnt = old_hash_of_exe(EXE)
-        os.replace(tmp, ASAR)
+        replace_with_retry(tmp, ASAR)
         swap_exe_hash(EXE, old, new_hash)
         ok, detail = verify()
         if not ok:
