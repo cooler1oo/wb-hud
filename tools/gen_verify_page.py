@@ -48,7 +48,7 @@ PAYLOAD = {
              "crid": "v-b", "at": 1795999940000},
         ],
     },
-    "speed": {"tps": 72.6, "out": 457199, "activeSec": 6299, "requests": 839, "idleGapMs": 60000},
+    "speed": {"tps": 71.2, "out": 448797, "activeSec": 6299, "requests": 838, "idleGapMs": 60000},
     "subAgents": [
         {"name": "software-architect", "files": 2, "input": 106825848, "output": 409919,
          "turns": 13, "ms": 5400000, "fee": 12.34,
@@ -127,7 +127,7 @@ function ok(n, p, d) { window.__VERIFY__.push({ name: n, pass: !!p, detail: Stri
     ok('侧栏有主/子 token 数额',
       /主\s*[\d.]+[kM]\s*\/\s*子\s*[\d.]+[kM]/.test(side), side.slice(0, 360));
     ok('状态条已渲染', !!barEl && bar.length > 0, bar.slice(0, 160));
-    ok('侧栏显示会话平均 tok/s', /72\.6\s*tok\/s/.test(side), side.slice(0, 240));
+    ok('侧栏显示会话平均 tok/s', /71\.2\s*tok\/s/.test(side), side.slice(0, 240));
     ok('标注为「会话平均」而非分轮', /会话平均/.test(side), side.slice(0, 240));
     ok('tok/s 紧随主代理行', (function(){
       var rows = Array.from(document.querySelectorAll('#wb-hud-side .hud-live-row'));

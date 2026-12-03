@@ -185,7 +185,9 @@
     // 版本号：聚合口径变更就递增，旧缓存自动作废并重扫。
     // v4（2026-11-28）：开始把 <会话ID>/subagents/*.jsonl 计入同一会话，
     // 旧缓存的数字本来就漏了子代理，继续用会"新代码 + 旧错数"。
-    var CACHE_VER = 7;
+    // 8: reqUsage 新增 ts[]（逐次调用时刻）。旧缓存没有该字段会让吞吐退化成假数字
+    //    （2026-12-03 实测 969 tok/s），升版本强制重建。
+    var CACHE_VER = 8;
     (function loadHistCache() {
       try {
         var fs2 = require('node:fs');
@@ -392,19 +394,17 @@
         // 严格类型：output 必须是 number（日志里出现字符串说明数据异常，不强行转换）
         var o = r && r.output;
         if (typeof o !== "number" || !isFinite(o) || o <= 0) continue;
-        // 优先用逐次调用时刻（ts[]），它才是「请求间隔」的真实来源；
-        // 老缓存没有 ts 字段时退回 first/last（会偏粗，但不会崩）。
+        // 必须用逐次调用时刻（ts[]）—— 它才是「请求间隔」的真实来源。
+        // 没有 ts[] 就跳过该轮，**不能退回 first/last 硬算**：
+        // 那样会把整轮输出压到同一个时刻，得出 969 tok/s 这种假数字
+        // （2026-12-03 实测：30 轮缺 ts，115 个点挤在 609 秒里）。
+        // 宁可少算几轮，也不给错数。
         var arr = r.ts;
-        if (arr && arr.length > 1) {
-          for (var k = 0; k < arr.length; k++) {
-            var tk = Number(arr[k]);
-            if (isFinite(tk) && tk > 0) pts.push({ t: tk, out: o / arr.length });
-          }
-          continue;
+        if (!arr || arr.length < 2) continue;
+        for (var k = 0; k < arr.length; k++) {
+          var tk = Number(arr[k]);
+          if (isFinite(tk) && tk > 0) pts.push({ t: tk, out: o / arr.length });
         }
-        var t = Number(r.last) || Number(r.first);
-        if (!isFinite(t) || !t) continue;
-        pts.push({ t: t, out: o });
       }
       if (pts.length < 2) return empty;
       pts.sort(function (x, y) { return x.t - y.t; });

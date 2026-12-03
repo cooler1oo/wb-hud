@@ -579,3 +579,45 @@ node scripts/test_hist_scan.js → PASS
 真实数据 763f286a：839 个逐次时间戳、活跃 6299 秒 → 72.6 tok/s
 python tools/test_billing.py → 42 项通过；ruff → All checks passed
 ```
+
+---
+
+## 2026-12-03 修复：吞吐显示 969 tok/s（假数字）
+
+### 现场
+装好后侧栏显示：`会话平均 112 次调用 989.0 tok/s`，明显不对。
+
+### 根因（两层，均有证据）
+**第一层：缓存旧数据缺 `ts[]`**
+```
+.hist.json（ver=7）该会话 34 轮，只有 4 轮有 ts[]
+其余 30 轮 keys = [cacheCreate, cacheRead, first, input, last, model, msgIds, output, steps]
+                                                    ↑ 没有 ts
+```
+旧版本扫描时写入的轮次没有 `ts[]` 字段；新代码只对新追加的行 push，
+所以历史轮永远补不上。
+
+**第二层：兜底分支用单点硬算**
+```js
+var t = Number(r.last) || Number(r.first);
+pts.push({ t: t, out: o });     // ← 整轮 590370 tok 全压在一个时刻
+```
+115 个点挤在 609 秒里 → `590370 / 609 = 969 tok/s`。
+
+### 修复
+1. **缺 `ts[]` 的轮次直接跳过**，不再退回 first/last 硬算。宁可少算几轮，不给错数。
+2. `CACHE_VER` 7 → 8，强制重建缓存，`ts[]` 全量补齐。
+
+### 验证
+```
+全量重扫（无缓存）后：轮数 26，有 ts[] 25 个，ts 总数 838
+  speedOf → {"tps":71.2,"out":448797,"activeSec":6299,"requests":838}
+  ← 修复前同一会话是 969.7，修复后 71.2
+
+node scripts/test_hist_scan.js → PASS
+  新增：缺 ts[] 的轮次被跳过（out=800 而非 1300）
+        全部缺 ts[] 时不出数（tps=null）
+        挂机 605s 被跳过，活跃仍 10s
+真浏览器 VERIFY PASS 16/16
+  侧栏实测：「会话平均 838 次调用 71.2 tok/s」
+```

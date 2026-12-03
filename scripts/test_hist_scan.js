@@ -143,66 +143,75 @@ try {
   ok("会话合计仍正确（1,000 + 3,000,100 + 500,000）", h2.input === 3501100, String(h2.input));
 
   // ---- 会话全局平均吞吐（对齐 dsh 口径）----
-  // dsh-tokstat：TPS = 输出 Tokens / 解码秒数
-  // dsh-simple-tps：按 token 加权，输出总数 ÷ 解码总时长（逐步平均不采用）
-  // 我们无首 token 时刻，用「相邻间隔 ≤ 阈值」的活跃时长近似，必须剔除挂机。
-  const mkPts = (specs) => {
-    const h = { reqUsage: {}, subCridAgent: {} };
-    specs.forEach((x, i) => {
-      h.reqUsage["c" + i] = { output: x.out, first: x.t, last: x.t, requests: 1, steps: 1, input: 100 };
-    });
+  // 契约要点（2026-12-03 修正后）：
+  //   1. 必须用逐次调用时刻 ts[]；缺 ts 或 ts 不足 2 个 → 跳过该轮（不硬算）
+  //   2. 相邻间隔 > idleGapMs 视为挂机，不计入分母
+  //   3. 轮次内 output 按 ts 个数均分
+  // 这里用「一个轮次含多个时刻」来构造真实形态。
+  const mkOneRound = (ts, out, extra) => {
+    const h = { reqUsage: { r1: Object.assign({
+      output: out, first: ts[0], last: ts[ts.length - 1], ts: ts,
+      requests: ts.length, steps: ts.length, input: 100
+    }, extra || {}) }, subCridAgent: {} };
     return h;
   };
-  // 3 个点：t=0,5000,10000（活跃 10s），输出 500+300+200=1000 → 100 tok/s
-  const sp1 = api.speedOf(mkPts([{ t: 1000, out: 500 }, { t: 6000, out: 300 }, { t: 11000, out: 200 }]), 60000);
+
+  // 3 个时刻 t=0/5000/10000，输出 1000 → 活跃 10s → 100 tok/s
+  const sp1 = api.speedOf(mkOneRound([1000, 6000, 11000], 1000), 60000);
   ok("全局平均 tps = 100", sp1 && Math.abs(sp1.tps - 100) < 1, JSON.stringify(sp1));
   ok("统计总输出与请求数", sp1 && sp1.out === 1000 && sp1.requests === 3, JSON.stringify(sp1));
 
-  // 挂机：中间插入 1 小时，活跃仍 10s → tps 不变（这是最关键的一条）
-  const sp2 = api.speedOf(mkPts([{ t: 1000, out: 500 }, { t: 3601000, out: 300 }, { t: 3606000, out: 200 }]), 60000);
-  // 挂机后活跃仅剩 6000-1000=5000ms（第二段 3606000-3601000=5000ms）
-  // 总活跃 5 秒、输出 1000 → 200 tok/s。关键是不被 1 小时挂机稀释。
-  ok("挂机 1 小时不计入分母（tps = 200）", sp2 && Math.abs(sp2.tps - 200) < 1, JSON.stringify(sp2));
-  ok("挂机时活跃时长仍是 5s", sp2 && sp2.activeSec === 5, JSON.stringify(sp2));
+  // 挂机 1 小时：活跃仍是 10s → tps 不变
+  // 构造：正常 5s → 挂机 605s（应跳过）→ 正常 5s，活跃应仍为 10s
+  const sp2 = api.speedOf(mkOneRound([1000, 6000, 611000, 616000], 1000), 60000);
+  ok("挂机不计入分母（tps = 100）", sp2 && Math.abs(sp2.tps - 100) < 1, JSON.stringify(sp2));
+  ok("挂机时活跃时长仍是 10s", sp2 && sp2.activeSec === 10, JSON.stringify(sp2));
 
-  // 样本不足
-  const sp3 = api.speedOf(mkPts([{ t: 1000, out: 500 }]), 60000);
-  ok("单条请求不出数", sp3 && sp3.tps === null, JSON.stringify(sp3));
+  // 只有 1 个时刻 → 不出数
+  const sp3 = api.speedOf(mkOneRound([1000], 500), 60000);
+  ok("单时刻轮次不出数", sp3 && sp3.tps === null, JSON.stringify(sp3));
 
-  // 脏数据：负数 / 字符串 / 缺时间 全拒
+  // 脏数据：负数 / 字符串 / 缺 ts 全拒
   const hDirty = { reqUsage: {
-    a: { output: 500, last: 1000, requests: 1 },
-    b: { output: 500, last: 6000, requests: 1 },
-    c: { output: -100, last: 7000, requests: 1 },
-    d: { output: "300", last: 8000, requests: 1 },
-    e: { output: 400, requests: 1 }
+    a: { output: 500, ts: [1000, 6000], requests: 2 },
+    b: { output: -100, ts: [7000, 8000], requests: 2 },
+    c: { output: "300", ts: [9000, 10000], requests: 2 },
+    d: { output: 400, requests: 2 }
   }, subCridAgent: {} };
   const sp4 = api.speedOf(hDirty, 60000);
-  ok("脏数据不计入（只留 a、b）", sp4 && sp4.out === 1000 && sp4.requests === 2, JSON.stringify(sp4));
+  ok("脏数据只留合法轮（out=500, n=2）",
+    sp4 && sp4.out === 500 && sp4.requests === 2, JSON.stringify(sp4));
 
-  // 阈值容错
-  const sp5 = api.speedOf(mkPts([{ t: 1000, out: 500 }, { t: 6000, out: 500 }]), -1);
+  // 阈值非法回退
+  const sp5 = api.speedOf(mkOneRound([1000, 6000], 500), -1);
   ok("idleGapMs 非法时回退 60000", sp5 && sp5.idleGapMs === 60000, JSON.stringify(sp5));
 
-  // 关键：必须用「每次请求」的时间戳，不能用轮的 first/last。
-  // 一轮里模型可能被调用几十次（实测单轮 76 步），只用首末会算出 activeSec=0。
-  const hMulti = { reqUsage: {
-    // 同一轮（c 只用一个 key）内没有逐次时间 → 必须靠 ts[] 数组
-    a: { output: 500, ts: [1000, 6000, 11000], requests: 3 }
+  // 缺 ts[] 的轮次被跳过，不硬算（这是 969 tok/s 的根因）
+  const hNoTs = { reqUsage: {
+    a: { output: 500, first: 1000, last: 6000, steps: 2 },   // 无 ts
+    b: { output: 400, ts: [1000, 5000], requests: 2 },
+    c: { output: 400, ts: [6000, 10000], requests: 2 }
   }, subCridAgent: {} };
-  const sp7 = api.speedOf(hMulti, 60000);
-  // 该轮总输出 500 tok，均分到 3 次调用；活跃 10 秒 → 500/10 = 50 tok/s
-  ok("用逐次请求时间算（活跃 10s → 50 tok/s）",
-    sp7 && Math.abs(sp7.tps - 50) < 1, JSON.stringify(sp7));
-  ok("逐次时间优先于 first/last", sp7 && sp7.requests === 3, JSON.stringify(sp7));
+  const spNoTs = api.speedOf(hNoTs, 60000);
+  ok("缺 ts[] 的轮次被跳过，不硬算",
+    spNoTs && spNoTs.out === 800 && spNoTs.requests === 4,
+    JSON.stringify(spNoTs) + " ← 若含 a 则 out=1300（错误）");
+
+  // 全部缺 ts[] → 不出数
+  const hAllNoTs = { reqUsage: {
+    a: { output: 500, first: 1000, last: 6000, steps: 2 },
+    b: { output: 500, first: 1000, last: 6000, steps: 2 }
+  }, subCridAgent: {} };
+  const spAllNoTs = api.speedOf(hAllNoTs, 60000);
+  ok("全部缺 ts[] 时不出数", spAllNoTs && spAllNoTs.tps === null, JSON.stringify(spAllNoTs));
 
   // 子代理请求计入全局（用户要的是整会话，不拆分）
   const hSub = { reqUsage: {
-    a: { output: 500, last: 1000, requests: 1 },
-    b: { output: 500, last: 6000, requests: 1 }
+    a: { output: 500, ts: [1000, 6000], requests: 2 },
+    b: { output: 500, ts: [6000, 11000], requests: 2 }
   }, subCridAgent: { b: "agent-x" } };
   const sp6 = api.speedOf(hSub, 60000);
-  ok("子代理请求计入全局", sp6 && sp6.out === 1000 && sp6.requests === 2, JSON.stringify(sp6));
+  ok("子代理请求计入全局", sp6 && sp6.out === 1000 && sp6.requests === 4, JSON.stringify(sp6));
 
   // ---- 上下文变短（重建）事件：压缩标记之外的第二类信号 ----
   // 背景：新版客户端压缩时不再写 cmp_ 标记（技术设计6 实测：0 标记，但 input 三次下跌
