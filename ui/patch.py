@@ -17,6 +17,7 @@ import re
 import json
 import struct
 import shutil
+import errno
 import hashlib
 import time
 
@@ -420,11 +421,12 @@ def replace_with_retry(src, dst, retries=40, delay=0.25):
         try:
             os.replace(src, dst)
             return True
-        except PermissionError as e:
-            last = e
         except OSError as e:
-            # WinError 5 / 32 都归为「被占用」，其余错误直接抛
-            if getattr(e, "winerror", None) in (5, 32):
+            # WinError 5(拒绝访问)/32(共享冲突) 是「被占用」；
+            # POSIX 下同类情形是 EACCES/EPERM/EBUSY。都按可重试处理，
+            # 其余（目录不存在、跨盘等）立即抛，不浪费 10 秒。
+            we = getattr(e, "winerror", None)
+            if we in (5, 32) or e.errno in (errno.EACCES, errno.EPERM, errno.EBUSY):
                 last = e
             else:
                 raise

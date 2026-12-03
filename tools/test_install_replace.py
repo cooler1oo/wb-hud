@@ -98,15 +98,21 @@ def main():
           "释放于 %.2fs" % (released["at"] or -1))
 
     # 3) 重试耗尽 → 抛带指引的错误
-    src, dst = fresh()
-    hold = open(dst, "rb")
+    #    注意平台差异：POSIX 允许替换「已打开」的文件，所以用 open() 占句柄
+    #    在 Linux CI 上不会失败（本地 Windows 会）。改用「目标是含文件的目录」
+    #    —— os.replace 到非空目录在 Windows 与 Linux 上都必然失败，跨平台可靠。
+    src = os.path.join(tmpdir, "src2.bin")
+    with open(src, "wb") as f:
+        f.write(b"NEW3")
+    blocked_dir = os.path.join(tmpdir, "blocked")
+    os.makedirs(blocked_dir, exist_ok=True)
+    with open(os.path.join(blocked_dir, "keep"), "wb") as f:
+        f.write(b"x")
     err = None
     try:
-        m.replace_with_retry(src, dst, retries=3, delay=0.02)
+        m.replace_with_retry(src, blocked_dir, retries=3, delay=0.02)
     except Exception as e:
         err = e
-    finally:
-        hold.close()
     msg = str(err or "")
     check("重试耗尽时抛异常", err is not None, type(err).__name__ if err else "未抛出")
     check("错误信息含可操作指引",
