@@ -1,13 +1,13 @@
 {
   "name": "workbench-hud",
-  "version": "1.1.0",
-  "description": "实时工作台：上下文占用、积分与费用（¥）双计费、会话账本。按 requestModelId 前缀识别计费来源，换模型实时切换单位。含 hud/ledger 两个技能。",
+  "version": "1.2.0",
+  "description": "实时工作台：上下文占用、积分与费用（¥）双计费、会话账本，并按主代理/子代理分列 token、实时显示轮次·步数与生成吞吐（tok/s，已扣除固定开销）、统计上下文压缩与重建次数。按 requestModelId 前缀识别计费来源，换模型实时切换单位。含 hud/ledger 两个技能。",
   "author": {
     "name": "local",
     "email": ""
   },
-  "homepage": "",
-  "repository": "",
+  "homepage": "https://github.com/cooler1oo/wb-hud",
+  "repository": "https://github.com/cooler1oo/wb-hud",
   "license": "MIT",
   "skills": [
     "./skills/hud",

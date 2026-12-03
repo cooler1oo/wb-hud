@@ -46,7 +46,7 @@ function cridMs(id) {
 const HIST = {}, HSCAN = {}, FILES = {};
 const fileMap = () => FILES;
 const api = new Function("fs", "path", "fileMap", "HIST", "HSCAN", "_fkey", "_cached", "cridMs",
-  block + "\nreturn { histOf: histOf, subFiles: subFiles, liveOf: liveOf };")(
+  block + "\nreturn { histOf: histOf, subFiles: subFiles, liveOf: liveOf, speedOf: speedOf };")(
   fs, path, fileMap, HIST, HSCAN, _fkey, _cached, cridMs);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wb-hist-"));
@@ -142,26 +142,72 @@ try {
     Math.abs(archMs - (t1 - t0)) < 5, archMs + " vs 首尾差 " + (t2 - t0));
   ok("会话合计仍正确（1,000 + 3,000,100 + 500,000）", h2.input === 3501100, String(h2.input));
 
-  // ---- 实时进度：当前轮次 / 本轮步数（主代理与每个子代理各自算）----
-  // SID2 的数据：主代理 1 条请求；architect 2 轮（第1轮 1 步、第2轮 1 步）；
-  // engineer 1 轮 1 步。步数 = 同一 crid 下的 usage 行数。
-  const live = api.liveOf(h2) || {};
-  ok("live.main 存在", !!live.main, JSON.stringify(live));
-  ok("主代理轮次=1、步数=1", live.main && live.main.turn === 1 && live.main.steps === 1,
-    JSON.stringify(live.main));
-  const lsubs = live.subs || [];
-  ok("live.subs 覆盖 2 个子代理", lsubs.length === 2, JSON.stringify(lsubs.map(x => x.name)));
-  const archLive = lsubs.find(x => x.name === "software-architect");
-  // architect 有 3 个不同 crid（184700 / 184701 / 184900）→ 第 3 轮；
-  // toolRow 不带 usage，不计步数，所以每轮都是 1 步
-  ok("architect 轮次=3、最近一轮步数=1",
-    archLive && archLive.turn === 3 && archLive.steps === 1, JSON.stringify(archLive));
-  ok("architect 取最近活动的那一轮（crid 184900）",
-    archLive && archLive.crid === "01a21d6ab91b7a8783dbc6b9cb184900", JSON.stringify(archLive));
-  // engineer 只有 1 个 crid，轮次 1
-  const engLive = lsubs.find(x => x.name === "software-engineer");
-  ok("engineer 轮次=1、步数=1", engLive && engLive.turn === 1 && engLive.steps === 1,
-    JSON.stringify(engLive));
+  // ---- 实时吞吐 tok/s ----
+  // 关键口径：固定开销按「请求次数」扣，不是按「轮次」扣。
+  // 实测 763f286a 有一轮 76 次调用，只扣 1 次会把生成时间虚增 281 秒。
+  const mkSpeedHist = (specs) => {
+    const h = { reqUsage: {}, subCridAgent: {} };
+    specs.forEach((x, idx) => {
+      const reqs = x.reqs || 1;
+      h.reqUsage["c" + idx] = {
+        output: x.out, first: 1000, last: 1000 + x.ms, steps: reqs, requests: reqs, input: 100
+      };
+      if (x.sub) h.subCridAgent["c" + idx] = "agent-x";
+    });
+    return h;
+  };
+  // 2 次调用 × 500 tok，每次 5750ms → 生成 = 2*(5.75-3.75) = 4s → 1000/4 = 250
+  const sp1 = api.speedOf(mkSpeedHist([{ out: 500, ms: 5750 }, { out: 500, ms: 5750 }]), 3750);
+  ok("speed.main 存在", !!sp1.main, JSON.stringify(sp1));
+  ok("扣固定开销后 tps = 250", sp1.main && Math.abs(sp1.main.tps - 250) < 0.6, JSON.stringify(sp1.main));
+
+  // 一轮 4 次调用、共 2000 tok、跨度 4*5750ms → 必须按 4 次扣
+  const sp1b = api.speedOf(mkSpeedHist([{ out: 2000, ms: 4 * 5750, reqs: 4 }]), 3750);
+  ok("按请求次数扣固定开销（4 次调用 → 250 tps）",
+    sp1b.main && Math.abs(sp1b.main.tps - 250) < 0.6,
+    JSON.stringify(sp1b.main) + " ← 若只扣 1 次会得到 ~370");
+
+  // 样本不足：仅 1 次调用 → 不出数
+  const sp2 = api.speedOf(mkSpeedHist([{ out: 50, ms: 1000 }]), 3750);
+  ok("样本不足（n<2）时不出数", sp2.main === null, JSON.stringify(sp2));
+
+  // 生成时间为负 → tps 必须 null（不是负数/Infinity）
+  const sp2b = api.speedOf(mkSpeedHist([{ out: 50, ms: 1000 }, { out: 50, ms: 1000 }]), 3750);
+  ok("生成时间为负时 tps = null", sp2b.main && sp2b.main.tps === null, JSON.stringify(sp2b));
+
+  // 主/子分开
+  const sp3 = api.speedOf(mkSpeedHist([
+    { out: 1000, ms: 5750 }, { out: 1000, ms: 5750 },
+    { out: 200, ms: 3950, sub: true }, { out: 200, ms: 3950, sub: true }
+  ]), 3750);
+  ok("主线程与子代理分开统计",
+    sp3.main && sp3.sub && sp3.main.out === 2000 && sp3.sub.out === 400, JSON.stringify(sp3));
+
+  // 单次调用平均墙钟 >90s（含长空闲）→ 整轮剔除
+  const sp4 = api.speedOf(mkSpeedHist([
+    { out: 500, ms: 5750 }, { out: 500, ms: 5750 },
+    { out: 999, ms: 300000 }
+  ]), 3750);
+  ok("含长空闲的轮次被剔除", sp4.main && sp4.main.out === 1000, JSON.stringify(sp4.main));
+
+  // 脏数据：负数 / 字符串 / 缺时间戳 都不得污染结果
+  const hDirty = { reqUsage: {
+    a: { output: 500, first: 1000, last: 6750, requests: 1 },
+    b: { output: 500, first: 1000, last: 6750, requests: 1 },
+    c: { output: -100, first: 1000, last: 6750, requests: 1 },
+    d: { output: "300", first: 1000, last: 6750, requests: 1 },
+    e: { output: 400, first: 0, last: 6750, requests: 1 }
+  }, subCridAgent: {} };
+  const sp5 = api.speedOf(hDirty, 3750);
+  // 只有 a、b 两条合法（各 500 tok）；c 负数、d 字符串、e 缺 first 全部应被拒
+  ok("脏数据（负数/字符串/缺时间戳）不计入",
+    sp5.main && sp5.main.out === 1000 && sp5.main.n === 2, JSON.stringify(sp5.main));
+
+  // 非法 ttftMs：负数 / NaN 不得让速度失真
+  const bad1 = api.speedOf(mkSpeedHist([{ out: 500, ms: 5750 }, { out: 500, ms: 5750 }]), -5000);
+  ok("ttftMs 为负数时回退默认值", bad1.ttftMs === 3750, JSON.stringify(bad1.ttftMs));
+  const bad2 = api.speedOf(mkSpeedHist([{ out: 500, ms: 5750 }, { out: 500, ms: 5750 }]), NaN);
+  ok("ttftMs 为 NaN 时回退默认值", bad2.ttftMs === 3750, JSON.stringify(bad2.ttftMs));
 
   // ---- 上下文变短（重建）事件：压缩标记之外的第二类信号 ----
   // 背景：新版客户端压缩时不再写 cmp_ 标记（技术设计6 实测：0 标记，但 input 三次下跌

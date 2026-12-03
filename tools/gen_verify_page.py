@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 OUT = os.path.join(PLUGIN, ".verify", "index.html")
 OUT_NOSUB = os.path.join(PLUGIN, ".verify", "nosub.html")
+OUT_NOSPEED = os.path.join(PLUGIN, ".verify", "nospeed.html")
 
 PAYLOAD = {
     "session": {
@@ -46,6 +47,11 @@ PAYLOAD = {
             {"name": "software-engineer", "turn": 1, "steps": 3,
              "crid": "v-b", "at": 1795999940000},
         ],
+    },
+    "speed": {
+        "ttftMs": 3750,
+        "main": {"tps": 218.5, "out": 68125, "ms": 764175, "n": 12},
+        "sub": {"tps": 195.2, "out": 23400, "ms": 320000, "n": 5},
     },
     "subAgents": [
         {"name": "software-architect", "files": 2, "input": 106825848, "output": 409919,
@@ -125,6 +131,18 @@ function ok(n, p, d) { window.__VERIFY__.push({ name: n, pass: !!p, detail: Stri
     ok('侧栏有主/子 token 数额',
       /主\s*[\d.]+[kM]\s*\/\s*子\s*[\d.]+[kM]/.test(side), side.slice(0, 360));
     ok('状态条已渲染', !!barEl && bar.length > 0, bar.slice(0, 160));
+    ok('侧栏显示实时 tok/s', /218\.5\s*tok\/s/.test(side), side.slice(0, 240));
+    ok('tok/s 独立成行且紧跟主代理', (function(){
+      var rows = Array.from(document.querySelectorAll('#wb-hud-side .hud-live-row'));
+      var iMain = rows.findIndex(function(n){ return /主代理/.test(n.innerText); });
+      var iTps = rows.findIndex(function(n){ return /tok\/s/.test(n.innerText); });
+      return iMain >= 0 && iTps === iMain + 1;
+    })(), side.slice(0, 260));
+    ok('tok/s 有说明性 tooltip', (function(){
+      var n = Array.from(document.querySelectorAll('#wb-hud-side .hud-live-row'))
+        .find(function(x){ return /tok\/s/.test(x.innerText); });
+      return n && /固定开销/.test(n.title || '');
+    })(), side.slice(0, 260));
     // ---- 侧栏顺序：token 消耗上顶、上下文占用最底 ----
     var iMain = side.indexOf('主 1.00M'), iFee = side.indexOf('本会话'),
         iCtx = side.indexOf('上下文占用'), iSubSec = side.indexOf('子代理 · 2 个'),
@@ -171,13 +189,18 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     payload = PAYLOAD
     no_sub = bool(os.environ.get("WB_VERIFY_NOSUB"))
+    no_speed = bool(os.environ.get("WB_VERIFY_NOSPEED"))
+    if no_speed:
+        PAYLOAD["speed"] = {"ttftMs": 3750,
+                            "main": {"tps": None, "out": 50, "ms": 1000, "n": 1},
+                            "sub": None}
     if no_sub:
         payload = _no_sub_variant(json.loads(json.dumps(PAYLOAD)))
     html = (HTML
             .replace("__PAYLOAD_JSON__", json.dumps(payload, ensure_ascii=False))
             .replace("__CSS_JSON__", json.dumps(css))
             .replace("__INJECT_JS__", js))
-    target = OUT_NOSUB if no_sub else OUT
+    target = OUT_NOSPEED if no_speed else (OUT_NOSUB if no_sub else OUT)
     with open(target, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(html)
     print("已生成 %s（%.1f KB）" % (target, os.path.getsize(target) / 1024))

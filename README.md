@@ -1,6 +1,20 @@
 # wb-hud · WorkBuddy 工作台
 
-在 WorkBuddy 客户端里加一条状态条和一本账本：**上下文占用、积分/费用消耗、当前模型、git 分支、工具与子代理活动**。
+在 WorkBuddy 客户端里加一条状态条和一本账本，把「这次对话花了多少、现在到哪了」直接摆在眼前。
+
+**能看到的**
+
+- **钱**：本会话 / 今日 / 本周 / 累计的积分与费用（¥），支持平台积分与自带密钥两种计费并存、互不混算
+- **谁在花**：主代理与每个子代理各自消耗多少 token、多少钱、跑了多久
+- **现在到哪**：主代理与各子代理的「第 N 轮 · X 步」，每秒刷新
+- **快不快**：实时生成吞吐 `tok/s`（已扣除网络与排队开销，不是虚高数）
+- **健不健康**：上下文占用、缓存命中率、压缩与重建次数、当前模型、git 分支
+
+**为什么做这个**
+
+AI 写代码时，钱和上下文都在悄悄流失：一个"看起来 8M"的会话实际可能是 33M（子代理没算进去），
+一个上下文"才用 30%"的会话可能已经被裁剪 6 次。这些在客户端界面上看不到，只能自己算。
+这个插件就是把它们算出来、摆在你能一眼看到的地方。
 
 > ⚠️ **它会修改本机客户端文件（`app.asar`）**。这是本机个人用的工具，不是给所有人装的通用软件。
 > 安装脚本会先备份原版、失败自动还原；`uninstall.cmd` 可完全回退。
@@ -29,6 +43,9 @@ uninstall.cmd
 | 账本·子代理 | 每个 agent 一行：token · 费用 · 时长，悬浮看 Bash×N 等调用次数 |
 | 账本·Token 分栏 | 合计 / 主代理 / 子代理 三块，各自输入、输出、缓存、命中率、请求数 |
 | 侧栏·Token 拆分 | `主 231.72M / 子 353.62M` 具体数额，悬浮看输入/输出/请求数与占比 |
+| 侧栏·实时进度 | 主代理与每个子代理各自的 `第 N 轮 · X 步`，每秒刷新；数据陈旧会变淡 |
+| 侧栏·吞吐 | `218.5 tok/s` 实时生成速度（已扣除固定开销，见下文） |
+| 侧栏·压缩/重建 | `压缩 0 · 重建 3`：前者是生成过摘要的压缩，后者是上下文变短的次数 |
 | 消息底部 | 这一轮消耗（`◇ 5.54` 积分 或 `¥3.5000`），悬浮看 token 明细 |
 | 设置面板 | 开关各段显示、自定义单价、账本模式（自动/积分/费用） |
 
@@ -60,8 +77,40 @@ uninstall.cmd
 
 ```bash
 python tools/sync_billing.py     # 数据 + 逻辑 → 内联进主进程
-python tools/test_billing.py     # 39 项回归，全过才算改对
+python tools/test_billing.py     # 42 项回归，全过才算改对
 ```
+
+## 吞吐速度（tok/s）为什么要扣固定开销
+
+直觉做法是「输出 token ÷ 这次请求花了多久」。**这样算是错的**，原因看实测：
+
+| 输出 tok | 中位耗时 | 直接算出来 |
+|---|---|---|
+| 0–100 | 3.49 s | 27.2 tok/s |
+| 100–300 | 3.87 s | 44.7 tok/s |
+| 300–600 | 4.96 s | 86.0 tok/s |
+| 600–1200 | 6.55 s | 126.1 tok/s |
+| 1200+ | 10.85 s | 161.1 tok/s |
+
+同一个模型，小请求算出 27 tok/s、大请求 161 tok/s，**差 6 倍**。
+原因不是模型忽快忽慢，而是每次请求都有一笔固定开销（网络往返 + 排队 + 首 token），
+请求越小，这笔开销占比越大、越把速度拖低。
+
+对 897 个真实样本做线性拟合：
+
+```
+耗时(s) = 3.751 + 0.00440 × 输出tok
+        ↑ 固定开销      ↑ 1/0.00440 ≈ 227 tok/s 纯生成
+```
+
+所以真实速度按 `tok/s = Σ输出 ÷ (Σ耗时 − 样本数 × 固定开销)` 算。
+固定开销默认 3.75 秒（本机实测），换网络或服务商可调。
+
+样本不足、或算出来分母为负（请求太短、耗时还不到固定开销）时**显示「—」而不是瞎给一个数**——
+宁可没有，也不给错数。
+
+> 想知道自己网络的固定开销：跑一段会话后看侧栏吞吐的悬浮提示，
+> 里面有样本数与输出总量，用上式反推。
 
 ## 子代理（subagents）怎么算
 
@@ -95,7 +144,7 @@ tools/         CLI 与安装
   install.py / uninstall.py
   _proc.py           统一的子进程调用（强制 UTF-8，见下方「编码约定」）
   sync_billing.py    计费规则同步
-  test_billing.py    计费回归测试（34 项）
+  test_billing.py    计费回归测试（42 项）
   selftest.py        一键体检
   repair_backup.py   备份丢失时从已注入的 asar 反推干净版
 skills/        agent 技能（hud / ledger）
@@ -115,7 +164,7 @@ python tools/sync_billing.py        # billing_core.js → main_addon.js
 |---|---|---|---|
 | ① | `git commit` 前 | ruff、计费规则是否同步、JS 语法 | `.pre-commit-config.yaml` |
 | ② | 开 PR 时 | 按改动范围只跑相关的（限时 5 分钟） | `.github/workflows/pr-fast.yml` |
-| ③ | 合进 `main` 后 | 全部：ruff + 语法 + 同步检查 + 39 项回归 + 扫描单测 | `.github/workflows/main-full.yml` |
+| ③ | 合进 `main` 后 | 全部：ruff + 语法 + 同步检查 + 42 项回归 + 33 项扫描单测 | `.github/workflows/main-full.yml` |
 
 为什么要这么拆：AI 写代码时一天能出几十个 PR，每个都跑全量，CI 就排队、烧额度。
 ② 只跑「这次改到的部分」，③ 才做全量兜底。这套做法来自 [ai-era-ci](https://github.com/cooler1oo/ai-era-ci-template) 技能。
@@ -128,8 +177,8 @@ python tools/sync_billing.py        # billing_core.js → main_addon.js
 python -m py_compile tools/*.py ui/*.py      # Python 语法
 for f in ui/*.js; do node --check "$f"; done   # 前端脚本语法（没有构建步骤，只有这一步）
 python tools/sync_billing.py --check           # 计费规则是否已同步（改过规则没 sync 会红）
-python tools/test_billing.py                   # 39 项回归
-node scripts/test_hist_scan.js                  # 主进程扫描（子代理汇总）
+python tools/test_billing.py                   # 42 项回归
+node scripts/test_hist_scan.js                  # 33 项：子代理汇总 / 轮次步数 / 吞吐
 ```
 
 `python tools/selftest.py` 是「体检」：插件文件齐不齐、库能不能读、客户端补丁状态是否一致、备份在不在。

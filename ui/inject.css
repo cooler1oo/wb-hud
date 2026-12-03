@@ -212,6 +212,12 @@
 }
 /* 数据陈旧时整块变淡，避免把旧数当实时 */
 #wb-hud-side .hud-live.stale { opacity: .45; }
+/* 吞吐：等宽数字，避免每秒刷新时宽度跳动 */
+#wb-hud-side .hud-live-tps {
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-ok, #6ee7a8);
+}
+#wb-hud-side .hud-live-speed .hud-live-k { color: var(--wb-fg-dim); }
 
 /* 主/子代理 token 消耗：紧跟实时进度，用两列让小数值不换行 */
 #wb-hud-side .hud-subtokens {

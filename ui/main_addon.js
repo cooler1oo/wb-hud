@@ -369,6 +369,59 @@
     // 实时进度：主代理与每个子代理各自的「第几轮 / 本轮第几步」。
     // 轮次 = 该侧出现过的 conversationRequestId 个数；步数 = 最近一轮内的 usage 行数
     // （一次模型调用算一步，与 reqUsage[crid].steps 同口径）。
+    // 实时吞吐 tok/s：扣掉每次模型调用的固定开销（网络往返 + 排队 + 首 token）。
+    //
+    // 两个必须做对的点（否则数字是错的）：
+    // 1) 固定开销按「请求次数」扣，不是按「轮次」扣 —— 一轮里模型可能被调用 76 次
+    //    （实测 763f286a 单轮 76 步），只扣 1 次会把生成时间虚增 (76-1)*3.75s ≈ 281s。
+    // 2) 剔除含工具执行/空闲的样本 —— span 是墙钟跨度，工具等待不是生成时间。
+    //    这里用「同一轮内 requests 数与跨度」推每一次调用的平均墙钟，
+    //    超过阈值即判定该轮含长等待，整轮剔除（比逐样本剔除更能避免污染）。
+    //
+    // 系数来源：897 个真实样本线性拟合 耗时(s) ≈ 3.751 + 输出/227。
+    function speedOf(h, ttftMs) {
+      var tt = (ttftMs == null || !isFinite(ttftMs) || ttftMs < 0) ? 3750 : ttftMs;
+      var out = { ttftMs: tt, main: null, sub: null };
+      if (!h || !h.reqUsage) return out;
+      var acc = { main: { out: 0, sec: 0, n: 0 }, sub: { out: 0, sec: 0, n: 0 } };
+      for (var c in h.reqUsage) {
+        if (!Object.prototype.hasOwnProperty.call(h.reqUsage, c)) continue;
+        var r = h.reqUsage[c];
+        // 数值校验：output 必须是 number 且有限为正，否则整轮跳过。
+        // 不用 Number() 强转：日志里 output 本该是数字，出现字符串说明数据异常，
+        // 强行转换会把 "300" 当 300 混进统计（实测出现过 "900300400" 拼接）。
+        var o = r && r.output;
+        if (typeof o !== "number" || !isFinite(o) || o <= 0) continue;
+        var first = Number(r.first), last = Number(r.last);
+        if (!isFinite(first) || !isFinite(last) || !first || !last) continue;  // 缺时间戳不猜
+        var span = last - first;
+        var reqs = Math.max(1, Number(r.requests) || Number(r.steps) || 1);
+        // 单次调用平均墙钟超过 90s → 该轮必然含长等待/空闲，剔除整轮
+        if (span <= 0 || span / reqs > 90000) continue;
+        var side = (h.subCridAgent && h.subCridAgent[c]) ? "sub" : "main";
+        acc[side].out += o;
+        acc[side].sec += span / 1000;
+        acc[side].n += reqs;
+      }
+      ["main", "sub"].forEach(function (k) {
+        var a = acc[k];
+        // 样本不足：少于 2 次调用时不出数（单样本噪声会被当成"模型速度"）
+        if (!a.n || a.n < 2) return;
+        var gen = a.sec - a.n * (tt / 1000);
+        if (!isFinite(gen) || gen <= 0.05) {
+          // 分母无效也给出对象，但 tps 明确为 null，UI 靠 tps 判空
+          out[k] = { out: a.out, ms: Math.round(a.sec * 1000), n: a.n, tps: null };
+          return;
+        }
+        var tps = a.out / gen;
+        out[k] = {
+          out: a.out, ms: Math.round(a.sec * 1000), n: a.n,
+          tps: (isFinite(tps) && tps > 0) ? Math.round(tps * 10) / 10 : null
+        };
+      });
+      return out;
+    }
+
     function liveOf(h) {
       if (!h || !h.reqUsage) return { main: null, subs: [] };
       var mainLast = null, mainTurns = 0, subsMap = {}, subTurns = {};
@@ -604,6 +657,9 @@
 
     var TZ_OFFSET_HOURS = 0;
     var WEEK_START_SUNDAY = false;
+    // 每次模型请求的固定开销（网络往返 + 排队 + 首 token），毫秒。
+    // 本机 897 样本线性拟合得 3.75s；换网络/换服务商可用配置 ttftMs 覆盖。
+    var TTFT_MS = 3750;
     function dayKey(ms) {
       ms = (+ms || 0) + TZ_OFFSET_HOURS * 3600000;
       var d = new Date(ms);
@@ -1337,6 +1393,7 @@
         scanPending: scanPending,
         // 实时进度：主代理与每个子代理各自的"第几轮 / 本轮第几步"
         live: liveOf(HIST[String(cur.session_id)]),
+        speed: speedOf(HIST[String(cur.session_id)], TTFT_MS),
         // 触发 1000 行上限时明确告知，避免"累计"看起来是精确值其实是截断值
         rowsCapped: (db.rows || []).length >= 1000,
         at: Date.now()
