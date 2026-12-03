@@ -369,57 +369,63 @@
     // 实时进度：主代理与每个子代理各自的「第几轮 / 本轮第几步」。
     // 轮次 = 该侧出现过的 conversationRequestId 个数；步数 = 最近一轮内的 usage 行数
     // （一次模型调用算一步，与 reqUsage[crid].steps 同口径）。
-    // 实时吞吐 tok/s：扣掉每次模型调用的固定开销（网络往返 + 排队 + 首 token）。
+    // 会话全局平均吞吐：tok/s = 总输出 token ÷ 活跃时长。
     //
-    // 两个必须做对的点（否则数字是错的）：
-    // 1) 固定开销按「请求次数」扣，不是按「轮次」扣 —— 一轮里模型可能被调用 76 次
-    //    （实测 763f286a 单轮 76 步），只扣 1 次会把生成时间虚增 (76-1)*3.75s ≈ 281s。
-    // 2) 剔除含工具执行/空闲的样本 —— span 是墙钟跨度，工具等待不是生成时间。
-    //    这里用「同一轮内 requests 数与跨度」推每一次调用的平均墙钟，
-    //    超过阈值即判定该轮含长等待，整轮剔除（比逐样本剔除更能避免污染）。
+    // 口径对齐 dsh 系插件（已核实原文）：
+    //   dsh-tokstat  「TPS：输出 Tokens / 解码秒数」
+    //   dsh-simple-tps「按 token 加权，输出总数 ÷ 解码总时长；逐步平均不采用」
+    //   dsh-tps      「Average t/s — session-wide average since the first token」
+    // 三者都是全局加权平均，不分轮、不拆主/子。
     //
-    // 系数来源：897 个真实样本线性拟合 耗时(s) ≈ 3.751 + 输出/227。
-    function speedOf(h, ttftMs) {
-      var tt = (ttftMs == null || !isFinite(ttftMs) || ttftMs < 0) ? 3750 : ttftMs;
-      var out = { ttftMs: tt, main: null, sub: null };
-      if (!h || !h.reqUsage) return out;
-      var acc = { main: { out: 0, sec: 0, n: 0 }, sub: { out: 0, sec: 0, n: 0 } };
+    // 我们的日志没有首 token 时刻（实测 "stream"/"dt" 行数 = 0），无法算纯解码时间，
+    // 因此用「相邻请求间隔 ≤ 阈值」的活跃时长近似。**必须剔除挂机**：
+    // 实测一个开了 7 天的会话跨度为 607,250 秒，不剔除会算出 0.88 tok/s，完全没法看；
+    // 剔除后同一会话是 69.6 tok/s。
+    function speedOf(h, idleGapMs) {
+      var gap = (idleGapMs == null || !isFinite(idleGapMs) || idleGapMs <= 0) ? 60000 : idleGapMs;
+      var empty = { tps: null, out: 0, activeSec: 0, requests: 0, idleGapMs: gap };
+      if (!h || !h.reqUsage) return empty;
+      var pts = [];
       for (var c in h.reqUsage) {
         if (!Object.prototype.hasOwnProperty.call(h.reqUsage, c)) continue;
         var r = h.reqUsage[c];
-        // 数值校验：output 必须是 number 且有限为正，否则整轮跳过。
-        // 不用 Number() 强转：日志里 output 本该是数字，出现字符串说明数据异常，
-        // 强行转换会把 "300" 当 300 混进统计（实测出现过 "900300400" 拼接）。
+        // 严格类型：output 必须是 number（日志里出现字符串说明数据异常，不强行转换）
         var o = r && r.output;
         if (typeof o !== "number" || !isFinite(o) || o <= 0) continue;
-        var first = Number(r.first), last = Number(r.last);
-        if (!isFinite(first) || !isFinite(last) || !first || !last) continue;  // 缺时间戳不猜
-        var span = last - first;
-        var reqs = Math.max(1, Number(r.requests) || Number(r.steps) || 1);
-        // 单次调用平均墙钟超过 90s → 该轮必然含长等待/空闲，剔除整轮
-        if (span <= 0 || span / reqs > 90000) continue;
-        var side = (h.subCridAgent && h.subCridAgent[c]) ? "sub" : "main";
-        acc[side].out += o;
-        acc[side].sec += span / 1000;
-        acc[side].n += reqs;
-      }
-      ["main", "sub"].forEach(function (k) {
-        var a = acc[k];
-        // 样本不足：少于 2 次调用时不出数（单样本噪声会被当成"模型速度"）
-        if (!a.n || a.n < 2) return;
-        var gen = a.sec - a.n * (tt / 1000);
-        if (!isFinite(gen) || gen <= 0.05) {
-          // 分母无效也给出对象，但 tps 明确为 null，UI 靠 tps 判空
-          out[k] = { out: a.out, ms: Math.round(a.sec * 1000), n: a.n, tps: null };
-          return;
+        // 优先用逐次调用时刻（ts[]），它才是「请求间隔」的真实来源；
+        // 老缓存没有 ts 字段时退回 first/last（会偏粗，但不会崩）。
+        var arr = r.ts;
+        if (arr && arr.length > 1) {
+          for (var k = 0; k < arr.length; k++) {
+            var tk = Number(arr[k]);
+            if (isFinite(tk) && tk > 0) pts.push({ t: tk, out: o / arr.length });
+          }
+          continue;
         }
-        var tps = a.out / gen;
-        out[k] = {
-          out: a.out, ms: Math.round(a.sec * 1000), n: a.n,
-          tps: (isFinite(tps) && tps > 0) ? Math.round(tps * 10) / 10 : null
-        };
-      });
-      return out;
+        var t = Number(r.last) || Number(r.first);
+        if (!isFinite(t) || !t) continue;
+        pts.push({ t: t, out: o });
+      }
+      if (pts.length < 2) return empty;
+      pts.sort(function (x, y) { return x.t - y.t; });
+      var out = 0, activeMs = 0;
+      for (var i = 0; i < pts.length; i++) {
+        out += pts[i].out;
+        if (i) {
+          var d = pts[i].t - pts[i - 1].t;
+          if (d > 0 && d <= gap) activeMs += d;   // 超过阈值 = 挂机，不计入分母
+        }
+      }
+      var sec = activeMs / 1000;
+      if (!(sec > 0)) {
+        return { tps: null, out: Math.round(out), activeSec: 0, requests: pts.length, idleGapMs: gap };
+      }
+      var tps = out / sec;
+      return {
+        tps: (isFinite(tps) && tps > 0) ? Math.round(tps * 10) / 10 : null,
+        // 整轮输出按调用次数均分会带浮点尾数（457199.0000000009），对外取整
+        out: Math.round(out), activeSec: Math.round(sec), requests: pts.length, idleGapMs: gap
+      };
     }
 
     function liveOf(h) {
@@ -582,11 +588,19 @@
           // 且文件被截断/重扫时 reqUsage 会整体清空（见上方 size<offset 分支）。
           var ru = h.reqUsage[crid2] || (h.reqUsage[crid2] = {
             input: 0, output: 0, cacheRead: 0, cacheCreate: 0,
-            steps: 0, first: 0, last: 0, model: '', msgIds: []
+            steps: 0, first: 0, last: 0, model: '', msgIds: [], ts: []
           });
+          // 逐次调用时刻：吞吐要用「请求间隔」而非「轮跨度」。
+          // 一轮可达 76 步，只用 first/last 会得出 activeSec=0（实测踩过）。
+          if (!ru.ts) ru.ts = [];
           ru.input += i2; ru.output += o2; ru.cacheRead += cr2; ru.cacheCreate += cc2;
           ru.steps += 1;
-          if (ts) { if (!ru.first) ru.first = ts; if (ts > ru.last) ru.last = ts; }
+          if (ts) {
+            if (!ru.first) ru.first = ts;
+            if (ts > ru.last) ru.last = ts;
+            // 上限 4000 条防极端会话膨胀（单轮 4000 次调用已远超任何真实场景）
+            if (ru.ts.length < 4000) ru.ts.push(ts);
+          }
           if (mk) ru.model = mk;
           // 记录该轮涉及的 messageId（DOM 上 data-message-id 用它匹配）
           var mid = pdx && pdx.messageId;
@@ -657,9 +671,8 @@
 
     var TZ_OFFSET_HOURS = 0;
     var WEEK_START_SUNDAY = false;
-    // 每次模型请求的固定开销（网络往返 + 排队 + 首 token），毫秒。
-    // 本机 897 样本线性拟合得 3.75s；换网络/换服务商可用配置 ttftMs 覆盖。
-    var TTFT_MS = 3750;
+    // 吞吐口径：相邻请求间隔超过这个值视为挂机，不计入活跃时长
+    var IDLE_GAP_MS = 60000;
     function dayKey(ms) {
       ms = (+ms || 0) + TZ_OFFSET_HOURS * 3600000;
       var d = new Date(ms);
@@ -1393,7 +1406,7 @@
         scanPending: scanPending,
         // 实时进度：主代理与每个子代理各自的"第几轮 / 本轮第几步"
         live: liveOf(HIST[String(cur.session_id)]),
-        speed: speedOf(HIST[String(cur.session_id)], TTFT_MS),
+        speed: speedOf(HIST[String(cur.session_id)], IDLE_GAP_MS),
         // 触发 1000 行上限时明确告知，避免"累计"看起来是精确值其实是截断值
         rowsCapped: (db.rows || []).length >= 1000,
         at: Date.now()

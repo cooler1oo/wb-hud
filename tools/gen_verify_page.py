@@ -48,11 +48,7 @@ PAYLOAD = {
              "crid": "v-b", "at": 1795999940000},
         ],
     },
-    "speed": {
-        "ttftMs": 3750,
-        "main": {"tps": 218.5, "out": 68125, "ms": 764175, "n": 12},
-        "sub": {"tps": 195.2, "out": 23400, "ms": 320000, "n": 5},
-    },
+    "speed": {"tps": 72.6, "out": 457199, "activeSec": 6299, "requests": 839, "idleGapMs": 60000},
     "subAgents": [
         {"name": "software-architect", "files": 2, "input": 106825848, "output": 409919,
          "turns": 13, "ms": 5400000, "fee": 12.34,
@@ -131,8 +127,9 @@ function ok(n, p, d) { window.__VERIFY__.push({ name: n, pass: !!p, detail: Stri
     ok('侧栏有主/子 token 数额',
       /主\s*[\d.]+[kM]\s*\/\s*子\s*[\d.]+[kM]/.test(side), side.slice(0, 360));
     ok('状态条已渲染', !!barEl && bar.length > 0, bar.slice(0, 160));
-    ok('侧栏显示实时 tok/s', /218\.5\s*tok\/s/.test(side), side.slice(0, 240));
-    ok('tok/s 独立成行且紧跟主代理', (function(){
+    ok('侧栏显示会话平均 tok/s', /72\.6\s*tok\/s/.test(side), side.slice(0, 240));
+    ok('标注为「会话平均」而非分轮', /会话平均/.test(side), side.slice(0, 240));
+    ok('tok/s 紧随主代理行', (function(){
       var rows = Array.from(document.querySelectorAll('#wb-hud-side .hud-live-row'));
       var iMain = rows.findIndex(function(n){ return /主代理/.test(n.innerText); });
       var iTps = rows.findIndex(function(n){ return /tok\/s/.test(n.innerText); });
@@ -141,7 +138,7 @@ function ok(n, p, d) { window.__VERIFY__.push({ name: n, pass: !!p, detail: Stri
     ok('tok/s 有说明性 tooltip', (function(){
       var n = Array.from(document.querySelectorAll('#wb-hud-side .hud-live-row'))
         .find(function(x){ return /tok\/s/.test(x.innerText); });
-      return n && /固定开销/.test(n.title || '');
+      return n && /dsh/.test(n.title || '') && /挂机/.test(n.title || '');
     })(), side.slice(0, 260));
     // ---- 侧栏顺序：token 消耗上顶、上下文占用最底 ----
     var iMain = side.indexOf('主 1.00M'), iFee = side.indexOf('本会话'),

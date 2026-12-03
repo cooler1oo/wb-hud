@@ -530,3 +530,52 @@ node scripts/test_hist_scan.js → PASS（33 项，新增 12 项吞吐测试）
 真实数据 763f286a：838 次调用、44.9万 tok 输出 → 144 tok/s（表面 71.7）
 python tools/test_billing.py → 42 项通过；ruff → All checks passed
 ```
+
+---
+
+## 2026-12-03 口径修正：吞吐改为「会话全局平均」（对齐 dsh）
+
+### 背景
+上一版按「请求次数 × 固定开销」扣减，用户指出：要的是**一个会话的全局平均**，
+不是按轮隔断区分。查 dsh 系插件确认了口径。
+
+### 外部依据（已核实原文）
+| 项目 | TPS 定义 |
+|---|---|
+| `@kongjianguan/dsh-tokstat` | 「TPS：输出 Tokens / 解码秒数」 |
+| `flyxiu/dsh-simple-tps` | 「按 token 加权，输出总数 ÷ 解码总时长；逐步平均不采用」 |
+| `TINGOD2006/dsh-tps` | 「session-wide average since the first token」 |
+
+### 我们的数据约束（实测）
+```
+日志 type 分布：session-meta / message / file-history-snapshot / reasoning /
+               function_call / function_call_result
+含 "stream" 或 "dt" 的行数：0
+```
+→ 拿不到首 token 时刻，无法算精确解码时间，只能用相邻请求间隔近似。
+
+### 三口径实测（会话 763f286a，1029 请求、533,855 输出）
+| 口径 | 时长 | 结果 |
+|---|---|---|
+| 会话首末跨度 | 607,250 秒（跨 7 天） | **0.88 tok/s**（被挂机主导） |
+| 剔除 >60s 间隔 | 7,668 秒 | **69.6 tok/s**（采用） |
+| 按请求扣 3.75s（上一版） | 603,391 秒 | 0.88 tok/s（同样不可用） |
+
+### 关键实现细节（踩过的坑）
+1. **必须用逐次请求时刻**：`reqUsage[crid]` 只存 `first`/`last`（整轮跨度），
+   一轮可达 76 步 → 只有 26 个点、`activeSec=0`（实测）。新增 `ru.ts[]` 记录每次调用时刻。
+2. 整轮 `output` 按调用次数均分到各 `ts`，避免一轮的输出全记在一个时刻上。
+3. `out` 对外取整：均分会带浮点尾数（`457199.0000000009`）。
+4. 删除 `TTFT_MS` 常量与扣减逻辑；改为 `IDLE_GAP_MS = 60000`。
+
+### 验证
+```
+node scripts/test_hist_scan.js → PASS
+  含：全局平均 100 tok/s、挂机 1 小时不稀释（200 tok/s）、单条不出数、
+      脏数据拒绝、idleGap 非法回退、子代理计入全局、逐次时间优先于 first/last
+真浏览器 VERIFY PASS 16/16
+  侧栏实测：主代理 第 12 轮 7 步 / 会话平均 839 次调用 72.6 tok/s / 子代理两行
+  tooltip：输出 457k tok ÷ 活跃 6299 秒，口径与 dsh 一致，>1 分钟视为挂机
+真实数据 763f286a：839 个逐次时间戳、活跃 6299 秒 → 72.6 tok/s
+python tools/test_billing.py → 42 项通过；ruff → All checks passed
+```

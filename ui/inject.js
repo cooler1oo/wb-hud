@@ -978,20 +978,20 @@
     // 实时进度：这是"现在到哪了"，比上下文百分比更该放最上面
     if (cfg("showLiveSteps", true) && d.live) {
       var lv = d.live, rowsL = [];
-      // 速度：扣掉每次请求约 3.75s 固定开销后的"纯生成速度"。
-      // 直接 output/耗时会让小请求显示 27 tok/s、大请求 161 tok/s（同一模型差 6 倍）。
+      // 会话全局平均吞吐：口径对齐 dsh（tps = 输出 token ÷ 活跃时长）。
+      // 不分轮、不拆主/子 —— 用户要的就是"这个会话整体多快"。
       var _spd = d.speed || {};
       var _tpsHtml = "";
-      if (_spd.main && _spd.main.tps != null) {
+      if (_spd.tps != null) {
         _tpsHtml = "<div class='hud-live-row hud-live-speed' title='"
-          + esc("实时生成速度：已扣掉每次请求约 " + ((_spd.ttftMs || 3750) / 1000).toFixed(2)
-            + " 秒固定开销（网络往返 + 排队 + 首 token）"
-            + "\n样本 " + _spd.main.n + " 次请求，输出 " + tok(_spd.main.out) + " tok"
-            + "\n—— 之所以要扣：一次 100 tok 的小请求要 3.5 秒，其中 3.75 秒是等待，"
-            + "直接算只有 27 tok/s；同样模型 1700 tok 却能算出 161 tok/s")
-          + "'><span class='hud-live-k'>吞吐</span>"
-          + "<span class='hud-live-v'>" + _spd.main.n + " 样本</span>"
-          + "<span class='hud-live-s hud-live-tps'>" + _spd.main.tps.toFixed(1)
+          + esc("本会话平均吞吐：输出 " + tok(_spd.out) + " tok ÷ 活跃 " + _spd.activeSec + " 秒"
+            + "\n共 " + _spd.requests + " 次模型调用"
+            + "\n—— 口径与 dsh 系插件一致（输出 token ÷ 解码时长）"
+            + "\n—— 相邻请求间隔超过 " + Math.round((_spd.idleGapMs || 60000) / 60000)
+            + " 分钟视为挂机，不计入分母（否则开几天的会话会被稀释成 0.x tok/s）")
+          + "'><span class='hud-live-k'>会话平均</span>"
+          + "<span class='hud-live-v'>" + _spd.requests + " 次调用</span>"
+          + "<span class='hud-live-s hud-live-tps'>" + _spd.tps.toFixed(1)
           + " tok/s</span></div>";
       }
       if (lv.main) {
