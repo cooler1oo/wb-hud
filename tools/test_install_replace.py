@@ -98,25 +98,46 @@ def main():
           "释放于 %.2fs" % (released["at"] or -1))
 
     # 3) 重试耗尽 → 抛带指引的错误
-    #    注意平台差异：POSIX 允许替换「已打开」的文件，所以用 open() 占句柄
-    #    在 Linux CI 上不会失败（本地 Windows 会）。改用「目标是含文件的目录」
-    #    —— os.replace 到非空目录在 Windows 与 Linux 上都必然失败，跨平台可靠。
-    src = os.path.join(tmpdir, "src2.bin")
-    with open(src, "wb") as f:
-        f.write(b"NEW3")
-    blocked_dir = os.path.join(tmpdir, "blocked")
-    os.makedirs(blocked_dir, exist_ok=True)
-    with open(os.path.join(blocked_dir, "keep"), "wb") as f:
-        f.write(b"x")
-    err = None
+    #    不能用真实文件系统制造「一直占用」：POSIX 允许替换已打开文件，
+    #    Linux CI 上造不出来；用目录又会抛 IsADirectoryError（不可重试，行为正确）。
+    #    所以这里直接 monkeypatch os.replace，让它始终抛「被占用」类错误，
+    #    这才是对「重试耗尽分支」的精确验证，且完全跨平台。
+    import errno as _errno
+
+    real_replace = os.replace
+
+    def _always_busy(a, b):
+        raise OSError(_errno.EACCES, "拒绝访问", b)
+
+    os.replace = _always_busy
     try:
-        m.replace_with_retry(src, blocked_dir, retries=3, delay=0.02)
-    except Exception as e:
-        err = e
+        src, dst = fresh()
+        err = None
+        try:
+            m.replace_with_retry(src, dst, retries=3, delay=0.01)
+        except Exception as e:
+            err = e
+    finally:
+        os.replace = real_replace
     msg = str(err or "")
     check("重试耗尽时抛异常", err is not None, type(err).__name__ if err else "未抛出")
     check("错误信息含可操作指引",
           ("关闭" in msg) or ("占用" in msg) or ("client" in msg.lower()), msg[:70])
+
+    # 4) 不可重试的错误要立即抛，不能白等 10 秒
+    import time as _t
+    t0 = _t.time()
+    os.replace = lambda a, b: (_ for _ in ()).throw(OSError(2, "No such file"))
+    try:
+        try:
+            m.replace_with_retry(src, dst, retries=40, delay=0.25)
+            raised = False
+        except OSError:
+            raised = True
+    finally:
+        os.replace = real_replace
+    dt = _t.time() - t0
+    check("不可重试错误立即抛（<0.2s）", raised and dt < 0.2, "%.2fs" % dt)
 
     print("-" * 60)
     if fails:
